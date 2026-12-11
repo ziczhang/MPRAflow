@@ -1,41 +1,40 @@
+.. Modified in the ziczhang/MPRAflow maintenance fork.
+
 =====================
 Quickstart
 =====================
 
-1. Create an :code:`experiment.csv` in the format below, including the header. `DNA_R1` or `RNA_R1` is name of the gzipped fastq of the forward read of the DNA or RNA from the defined condition and replicate. `DNA_R2` or `RNA_R2` is the corresponding index read with UMIs (excluding sample barcodes) and `DNA_R3` or `RNA_R3` of the reverse read. If you do not have UMIs remove the columns `DNA_R2` and `RNA_R2` or leave them empty.
+Set up the shared MPRAflow environment as described in :ref:`Installation`.
+
+1. Create an :code:`experiment.csv` in the format below, including the header. `DNA_BC_F` or `RNA_BC_F` is name of the gzipped fastq of the forward read of the DNA or RNA from the defined condition and replicate. `DNA_UMI` or `RNA_UMI` is the corresponding index read with UMIs (excluding sample barcodes) and `DNA_BC_R` or `RNA_BC_R` of the reverse read. For samples without UMIs, pass :code:`--no-umi` and omit the UMI columns or leave them empty.
 
   .. code-block:: text
 
-     Condition,Replicate,DNA_R1,DNA_R2,DNA_R3,RNA_R1,RNA_R2,RNA_R3
+     Condition,Replicate,DNA_BC_F,DNA_UMI,DNA_BC_R,RNA_BC_F,RNA_UMI,RNA_BC_R
      condition1,1,cond1_rep1_DNA_FWD_reads.fastq.gz,cond1_rep1_DNA_IDX_reads.fastq.gz,cond1_rep1_DNA_REV_reads.fastq.gz,cond1_rep1_RNA_FWD_reads.fastq.gz,cond1_rep1_RNA_IDX_reads.fastq.gz,cond1_rep1_RNA_REV_reads.fastq.gz
      condition1,2,cond1_rep2_DNA_FWD_reads.fastq.gz,cond1_rep2_DNA_IDX_reads.fastq.gz,cond1_rep2_DNA_REV_reads.fastq.gz,cond1_rep2_RNA_FWD_reads.fastq.gz,cond1_rep2_RNA_IDX_reads.fastq.gz,cond1_rep2_RNA_REV_reads.fastq.gz
      condition2,1,cond2_rep1_DNA_FWD_reads.fastq.gz,cond2_rep1_DNA_IDX_reads.fastq.gz,cond2_rep1_DNA_REV_reads.fastq.gz,cond2_rep1_RNA_FWD_reads.fastq.gz,cond2_rep1_RNA_IDX_reads.fastq.gz,cond2_rep1_RNA_REV_reads.fastq.gz
      condition2,2,cond2_rep2_DNA_FWD_reads.fastq.gz,cond2_rep2_DNA_IDX_reads.fastq.gz,cond2_rep2_DNA_REV_reads.fastq.gz,cond2_rep2_RNA_FWD_reads.fastq.gz,cond2_rep2_RNA_IDX_reads.fastq.gz,cond2_rep2_RNA_REV_reads.fastq.gz
 
-2. If you would like each insert to be colored based on different user-specified categories, such as "positive control", "negative control", "shuffled control", and "putative enhancer", to assess the overall quality the user can create a 'label' tsv in the format below that maps the name to category:
+2. Optionally create a tab-separated label file for QC plots. Use design FASTA IDs in the first column and pass :code:`--labels labels.tsv` to association.
 
-  .. code-block:: text
+  .. code-block:: bash
 
-     insert1_name insert1_label
-     insert2_name insert2_label
-
-  The insert names must exactly match the names in the design FASTA file.
+     printf '%s\t%s\n' insert1_name positive_control insert2_name negative_control > labels.tsv
 
 3. Run Association if using a design with randomly paired candidate sequences and barcodes
 
   .. code-block:: bash
 
-     conda activate MPRAflow
-     nextflow run association.nf --fastq-insert "${fastq_prefix}_R1_001.fastq.gz" --design "ordered_candidate_sequences.fa" --fastq-bc "${fastq_prefix}_R2_001.fastq.gz"
+     conda run -n MPRAflow nextflow run association.nf --name library --fastq-insert "${fastq_prefix}_R1_001.fastq.gz" --fastq-insertPE "${fastq_prefix}_R3_001.fastq.gz" --design "ordered_candidate_sequences.fa" --fastq-bc "${fastq_prefix}_R2_001.fastq.gz"
 
-  .. note:: This will run in local mode, please submit this command to your cluster's queue if you would like to run a parallelized version.
+  Set :code:`fastq_prefix` to the path and basename shared by the three FASTQs.
 
 4. Run Count
 
   .. code-block:: bash
 
-     conda activate MPRAflow
-     nextflow run count.nf --dir "bulk_FASTQ_directory" --e "experiment.csv" --design "ordered_candidate_sequences.fa" --association "dictionary_of_candidate_sequences_to_barcodes.p"
+     conda run -n MPRAflow nextflow run count.nf --dir "bulk_FASTQ_directory" --e "experiment.csv" --design outs/library/design_rmIllegalChars.fa --association outs/library/library_filtered_coords_to_barcodes.pickle --labels outs/library/label_rmIllegalChars.txt
 
   Be sure that the :code:`experiment.csv` is correct. All fastq files must be in the same folder given by the :code:`--dir` option. If you do not have UMIs please use the option :code:`--no-umi`. Please specify your barcode length and umi-length with :code:`--bc-length` and :code:`--umi-length`.
 
@@ -45,8 +44,7 @@ Quickstart
 
   .. code-block:: bash
 
-      conda activate MPRAflow
-      nextflow run saturationMutagenesis.nf --dir "directory_of_DNA/RNA_counts" --e "satMutexperiment.csv" --assignment "yourSpecificAssignmentFile.variants.txt.gz"
+      conda run -n MPRAflow nextflow run saturationMutagenesis.nf --dir "directory_of_DNA/RNA_counts" --e "satMutexperiment.csv" --assignment "yourSpecificAssignmentFile.variants.txt.gz"
 
   .. note:: The experiment file is different from the count workflow. It should contain the condition, replicate and filename of the counts, like:
 

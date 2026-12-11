@@ -17,7 +17,7 @@ This example depends on the following data and software:
 Installation of MPRAflow
 ----------------------------------------
 
-Please install conda, the MPRAflow environment and clone the actual MPRAflow master branch. You will find more help under :ref:`Installation`.
+Set up the MPRAflow environment from the repository as described under :ref:`Installation`.
 
 
 Assignment file
@@ -96,8 +96,7 @@ Now we have everything at hand to run the saturation mutagenesis MPRAflow pipeli
 .. code-block:: bash
 
     cd <path/to/MPRAflow>/MPRAflow
-    conda activate MPRAflow
-    nextflow run -resume -w <path/to/TERT>/SatMut_TERT/work  saturationMutagenesis.nf --experiment-file "<path/to/TERT>/SatMut_TERT/data/experiment.csv" --assignment "<path/to/TERT>/SatMut_TERT/data/TERT.variants.txt.gz" --dir "<path/to/TERT>/SatMut_TERT/data" --outdir "<path/to/TERT>/SatMut_TERT/output"
+    conda run -n MPRAflow nextflow run -resume -w <path/to/TERT>/SatMut_TERT/work  saturationMutagenesis.nf --experiment-file "<path/to/TERT>/SatMut_TERT/data/experiment.csv" --assignment "<path/to/TERT>/SatMut_TERT/data/TERT.variants.txt.gz" --dir "<path/to/TERT>/SatMut_TERT/data" --outdir "<path/to/TERT>/SatMut_TERT/output"
 
 .. note:: Please check your :code:`conf/cluster.config` file if it is correctly configured (e.g. with your SGE cluster commands).
 

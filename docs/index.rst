@@ -25,7 +25,7 @@ Quick Example
 
 .. code-block:: bash
 
-    nextflow run count.nf --dir "fastQFolder" --experiment-file "experiment.csv" --design "design.fa" --association "bc_map.pickle" --m 1 -resume --mpranalyze --outdir "output"
+    conda run -n MPRAflow nextflow run count.nf --dir "fastQFolder" --experiment-file "experiment.csv" --design "design.fa" --association "bc_map.pickle" --mpranalyze --outdir "output"
 
 
 --------

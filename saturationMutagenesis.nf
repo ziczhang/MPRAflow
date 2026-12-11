@@ -1,368 +1,272 @@
 #!/usr/bin/env nextflow
-
-/*
-========================================================================================
-                         MPRAflow
-========================================================================================
-MPRA Analysis Pipeline. Started 2019-07-29.
-Saturation Mutagenesis Utility
-#### Homepage / Documentation
-https://github.com/shendurelab/MPRAflow
-#### Authors
-Max Schubach <max.schubach@bihealth.de>
-----------------------------------------------------------------------------------------
-*/
-
-def helpMessage() {
-    log.info"""
-    =========================================
-    shendurelab/MPRAflow v${params.version}
-    =========================================
-    Usage:
-    The typical command for running the pipeline is as follows:
-    nextflow run saturationMutagenesis.nf
-    Mandatory arguments:
-      --dir                         Directory of count files (must be surrounded with quotes)
-      --assignment                  Variant assignment file
-      --e, --experiment-file        Experiment csv file
-
-    Options:
-      --outdir                      The output directory where the results will be saved (default outs)
-      --thresh                      Minimum number of observed barcodes to retain variant (default 10)
-      --pvalue                      pValue cutoff for significant different cvariant effects. For variant effect plots only. (default 1e-5)
-    """.stripIndent()
-}
-
-/*
-* SET UP CONFIGURATION VARIABLES
-*/
-
-// Show help message
-if (params.containsKey('h') || params.containsKey('help')){
-    helpMessage()
-    exit 0
-}
-
-
-// Configurable variables
-//defaults
-results_path = params.outdir
+// Modified in the ziczhang/MPRAflow maintenance fork.
+// Saturation Mutagenesis Utility, originally by Max Schubach.
+// https://github.com/shendurelab/MPRAflow
 
 params.thresh = 10
 params.pvalue = 1e-5
 
-// Validate Inputs
+def helpMessage() {
+    log.info """
+    MPRAflow saturation mutagenesis
+    nextflow run saturationMutagenesis.nf --dir counts --assignment variants.txt.gz --e experiment.csv
 
-// experiment file saved in params.experiment_file
-if (params.containsKey('e')){
-    params.experiment_file=file(params.e)
-} else if (params.containsKey("experiment-file")) {
-    params.experiment_file=file(params["experiment-file"])
-} else {
-    exit 1, "Experiment file not specified with --e or --experiment-file"
-}
-if( !params.experiment_file.exists()) exit 1, "Experiment file ${params.experiment_file} does not exist"
-
-
-// Association file in params.association_file
-if ( params.containsKey("assignment")){
-    params.assignment_file=file(params.assignment)
-    if( !params.assignment_file.exists() ) exit 1, "Assignment file ${params.assignment_file} does not exist"
-} else {
-    exit 1, "Assignment file not specified with --assignment"
+    --e, --experiment-file  CSV with Condition, Replicate and COUNTS columns
+    --dir                  Directory containing the count files
+    --assignment           Variant assignment file
+    --outdir               Output directory (default outs)
+    --thresh               Minimum observed barcodes for plotting (default 10)
+    --pvalue               Plotting p-value cutoff (default 1e-5)
+    --h, --help            Print this help message
+    """.stripIndent()
 }
 
-// Create FASTQ channels
-Channel.fromPath(params.experiment_file).splitCsv(header: true).flatMap{
-  row -> [[row.Condition, row.Replicate,file([params.dir,"/",row.COUNTS].join())]]
-}.into{count_channel; count_1bpDel_channel}
+process calc_assign_variantMatrix {
+    publishDir path: { "${params.outdir}/${cond}/${rep}" }, mode: 'copy'
+    label 'shorttime'
 
-// Header log info
-log.info """=======================================================
-                                          ,--./,-.
-          ___     __   __   __   ___     /,-._.--~\'
-    |\\ | |__  __ /  ` /  \\ |__) |__         }  {
-    | \\| |       \\__, \\__/ |  \\ |___     \\`-._,-`-,
-                                          `._,._,\'
-MPRAflow v${params.version}"
-======================================================="""
-def summary = [:]
-summary['Pipeline Name']    = 'shendurelab/MPRAflow'
-summary['Pipeline Version'] = params.version
+    input:
+    path assignments
+    tuple val(cond), val(rep), path(counts)
+    path helper
 
-summary['Output dir']       = params.outdir
-summary['Working dir']      = workflow.workDir
-summary['Current home']     = "$HOME"
-summary['Current user']     = "$USER"
-summary['Current path']     = "$PWD"
-summary['Working dir']      = workflow.workDir
-summary['Output dir']       = params.outdir
-summary['Script dir']       = workflow.projectDir
-summary['Config Profile']   = workflow.profile
-summary['Experiment File']  = params.experiment_file
-summary['BC threshold']     = params.thresh
+    output:
+    tuple val(cond), val(rep), val('VarMatrix'), path("${cond}_${rep}.VarMatrix.tsv.gz")
 
-log.info summary.collect { k,v -> "${k.padRight(15)}: $v" }.join("\n")
-log.info "========================================="
-
-// Check that Nextflow version is up to date enough
-// try / throw / catch works for NF versions < 0.25 when this was implemented
-try {
-    if( ! nextflow.version.matches(">= $params.nf_required_version") ){
-        throw GroovyException('Nextflow version too old')
-    }
-} catch (all) {
-    log.error "====================================================\n" +
-              "  Nextflow version $params.nf_required_version required! You are running v$workflow.nextflow.version.\n" +
-              "  Pipeline execution will continue, but things may break.\n" +
-              "  Please run `nextflow self-update` to update Nextflow.\n" +
-              "============================================================"
-}
-
-println 'start analysis'
-
-/*
-* STEP 1: Calculate assignment variant Matrix with and witout indels
-*/
-
-process 'calc_assign_variantMatrix' {
-  publishDir "$params.outdir/$cond/$rep", mode:'copy'
-  label 'shorttime'
-
-  conda 'conf/mpraflow_py27.yml'
-
-  input:
-    file(assignments) from params.assignment_file
-    tuple val(cond), val(rep), file(counts) from count_channel
-  output:
-    tuple val(cond), val(rep), val("VarMatrix"), file("${cond}_${rep}.VarMatrix.tsv.gz") into variantMatrix, variantMatrixCombined
-  shell:
+    script:
     """
-    python ${"$baseDir"}/src/satMut/extractVariantMatrix.py -a ${assignments} ${counts} | \
-    gzip -c > ${cond}_${rep}.VarMatrix.tsv.gz
+    set -o pipefail
+    python "$helper" -a "$assignments" "$counts" | gzip -c > "${cond}_${rep}.VarMatrix.tsv.gz"
     """
 }
 
-process 'calc_assign_variantMatrixWith1bpDel' {
-  publishDir "$params.outdir/$cond/$rep", mode:'copy'
-  label 'shorttime'
+process calc_assign_variantMatrixWith1bpDel {
+    publishDir path: { "${params.outdir}/${cond}/${rep}" }, mode: 'copy'
+    label 'shorttime'
 
-  conda 'conf/mpraflow_py27.yml'
+    input:
+    path assignments
+    tuple val(cond), val(rep), path(counts)
+    path helper
 
-  input:
-    file(assignments) from params.assignment_file
-    tuple val(cond), val(rep), file(counts) from count_1bpDel_channel
-  output:
-    tuple val(cond), val(rep), val("VarMatrix1bpDel"), file("${cond}_${rep}.VarMatrix1bpDel.tsv.gz") into variantMatrix1bpDel, variantMatrix1bpDelCombined
-  shell:
+    output:
+    tuple val(cond), val(rep), val('VarMatrix1bpDel'), path("${cond}_${rep}.VarMatrix1bpDel.tsv.gz")
+
+    script:
     """
-    python ${"$baseDir"}/src/satMut/extractVariantMatrixHandleIndels.py -a ${assignments} ${counts} | \
-    gzip -c > ${cond}_${rep}.VarMatrix1bpDel.tsv.gz
-    """
-}
-
-/*
-* STEP 2: FIT model
-*/
-
-process 'fitModel' {
-  publishDir "$params.outdir/$cond/$rep", mode:'copy'
-  label 'longtime'
-
-  conda 'conf/mpraflow_r.yml'
-
-    variantMatrixBoth = variantMatrix.concat(variantMatrix1bpDel)
-
-  input:
-    tuple val(cond), val(rep), val(type), file(variantMatrix) from variantMatrixBoth
-  output:
-    tuple val(cond), val(rep), val(type), file(variantMatrix), file("${cond}_${rep}.${type}.ModelCoefficients.txt") into variantMatrixModelCoefficients
-  shell:
-    """
-    Rscript ${"$baseDir"}/src/satMut/fitModel.R $variantMatrix ${cond}_${rep}.${type}.ModelCoefficients.txt
+    set -o pipefail
+    python "$helper" -a "$assignments" "$counts" | gzip -c > "${cond}_${rep}.VarMatrix1bpDel.tsv.gz"
     """
 }
 
+process fitModel {
+    publishDir path: { "${params.outdir}/${cond}/${rep}" }, mode: 'copy'
+    label 'longtime'
 
-process 'summarizeVariantMatrix' {
-  publishDir "$params.outdir/$cond/$rep", mode:'copy'
-  label 'shorttime'
+    input:
+    tuple val(cond), val(rep), val(type), path(matrix)
+    path helper
 
-  conda 'conf/mpraflow_py27.yml'
+    output:
+    tuple val(cond), val(rep), val(type), path("${cond}_${rep}.${type}.ModelCoefficients.txt")
 
-  input:
-    tuple val(cond), val(rep), val(type), file(variantMatrix), file(modelCoefFile) from variantMatrixModelCoefficients
-  output:
-    tuple val(cond), val(rep), val(type), file(modelCoefFile), file("${variantMatrix}.stats") into variantMatrixModelCoefficientsStats, variantMatrixModelCoefficientsStatsForCombined
-  shell:
+    script:
     """
-    python ${"$baseDir"}/src/satMut/summarizeVariantMatrix.py $variantMatrix
+    Rscript "$helper" "$matrix" "${cond}_${rep}.${type}.ModelCoefficients.txt"
     """
 }
 
+process summarizeVariantMatrix {
+    publishDir path: { "${params.outdir}/${cond}/${rep}" }, mode: 'copy'
+    label 'shorttime'
 
-process 'statsWithCoefficient' {
-  publishDir "$params.outdir/$cond/$rep", mode:'copy'
-  label 'shorttime'
+    input:
+    tuple val(cond), val(rep), val(type), path(matrix)
+    path helper
 
-  input:
-    tuple val(cond), val(rep), val(type), file(modelCoefFile), file(statsFile) from variantMatrixModelCoefficientsStats
-  output:
-    tuple val(cond), val(rep), val(type), file("${cond}_${rep}.${type}.ModelCoefficientsVsStats.txt") into variantMatrixModelCoefficientsVsStats, variantMatrixModelCoefficientsVsStats2
-  shell:
+    output:
+    tuple val(cond), val(rep), val(type), path("${matrix}.stats")
+
+    script:
+    """
+    python "$helper" "$matrix"
+    """
+}
+
+process statsWithCoefficient {
+    publishDir path: { "${params.outdir}/${cond}/${rep}" }, mode: 'copy'
+    label 'shorttime'
+
+    input:
+    tuple val(cond), val(rep), val(type), path(stats), path(model)
+
+    output:
+    tuple val(cond), val(rep), val(type), path("${cond}_${rep}.${type}.ModelCoefficientsVsStats.txt")
+
+    script:
     """
     (
-      echo -e "Position\\tBarcodes\\tDNA\\tRNA\\tCoefficient\\tStdError\\ttValue\\tpValue";
-      join -t"\$(echo -e '\\t')" <(sort $statsFile) <( sed s/^X//g $modelCoefFile | sort );
-    ) > ${cond}_${rep}.${type}.ModelCoefficientsVsStats.txt;
+        echo -e "Position\\tBarcodes\\tDNA\\tRNA\\tCoefficient\\tStdError\\ttValue\\tpValue"
+        join -t \$'\\t' <(sort "$stats") <(sed 's/^X//' "$model" | sort)
+    ) > "${cond}_${rep}.${type}.ModelCoefficientsVsStats.txt"
     """
 }
 
-List combinationsOf(List list, int r) {
-    assert (0..<list.size()).contains(r) // validate input
-    def combs = [] as Set
-    list.eachPermutation {
-        combs << it.subList(0, r).sort { a, b -> a <=> b }
-    }
-    combs as List
-}
+process plotCorrelation {
+    publishDir path: { "${params.outdir}/${cond}" }, mode: 'copy'
+    label 'shorttime'
 
-process 'plotCorrelation' {
-  publishDir "$params.outdir/$cond", mode:'copy'
-  label 'shorttime'
+    input:
+    tuple val(cond), val(type), val(rep1), val(rep2), path(results1), path(results2)
+    val thresh
+    path helper
 
-  conda 'conf/mpraflow_r.yml'
+    output:
+    tuple val(cond), val(type), path("${cond}.${type}.${rep1}_${rep2}.correlation.png")
 
-  result = variantMatrixModelCoefficientsVsStats2.groupTuple(by: [0,2]).map{n -> [n[0],n[2],combinationsOf(n[1],2),combinationsOf(n[3],2)]}.transpose(by:[2,3]).map{n -> [n[0],n[1],n[2][0],n[2][1],n[3][0],n[3][1]]}
-  input:
-    tuple val(cond), val(type), val(rep1), val(rep2), file(results1), file(results2) from result
-    val(thresh) from params.thresh
-  output:
-    tuple val(cond), val(type), file("${cond}.${type}.${rep1}_${rep2}.correlation.png") into correlations
-  shell:
+    script:
     """
-    Rscript ${"$baseDir"}/src/satMut/plotCorrelation.R $results1 $results2 ${cond}.${type}.Replicate_${rep1} ${cond}.${type}.Replicate_${rep2} $thresh "${cond}.${type}.${rep1}_${rep2}.correlation.png"
+    python "$helper" "$results1" "$results2" "${cond}.${type}.Replicate_${rep1}" "${cond}.${type}.Replicate_${rep2}" "$thresh" "${cond}.${type}.${rep1}_${rep2}.correlation.png"
     """
 }
 
-process 'plotStatsWithCoefficient' {
-  publishDir "$params.outdir/$cond/$rep", mode:'copy'
-  label 'shorttime'
+process plotStatsWithCoefficient {
+    publishDir path: { "${params.outdir}/${cond}/${rep}" }, mode: 'copy'
+    label 'shorttime'
 
-  conda 'conf/mpraflow_r.yml'
+    input:
+    tuple val(cond), val(rep), val(type), path(results)
+    val thresh
+    val pvalue
+    path helper
 
-  input:
-    tuple val(cond), val(rep), val(type), file(results) from variantMatrixModelCoefficientsVsStats
-    val(threshhold) from params.thresh
-    val(pvalue) from params.pvalue
-  output:
-    tuple val(cond), val(rep), val(type), file("${cond}.${type}.saturationMutagenesis.png") into satMutPlot
-  shell:
+    output:
+    tuple val(cond), val(rep), val(type), path("${cond}.${type}.saturationMutagenesis.png")
+
+    script:
     """
-    Rscript ${"$baseDir"}/src/satMut/plotElements.R $results ${cond}_${rep}.${type} $threshhold $pvalue ${cond}.${type}.saturationMutagenesis.png
-
-    """
-}
-
-
-process 'fitModelCombined' {
-  publishDir "$params.outdir/$cond", mode:'copy'
-  label 'longtime'
-
-  conda 'conf/mpraflow_r.yml'
-
-  result = variantMatrixCombined.concat(variantMatrix1bpDelCombined).groupTuple(by: [0,2]).multiMap{i ->
-                            cond: i[0]
-                            type: i[2]
-                            replicate: i[1].join(" ")
-                            files: i[3]
-                          }
-
-  input:
-    val(cond) from result.cond
-    val(type) from result.type
-    val(replicates) from result.replicate
-    file variantMatrixFiles from result.files
-  output:
-    tuple val(cond), val(type), file("${cond}.Combined.${type}.ModelCoefficients.txt") into variantMatrixModelCoefficientsCombined
-  script:
-    variantMatrix = variantMatrixFiles.collect{"$it"}.join(' ')
-  shell:
-    """
-    Rscript ${"$baseDir"}/src/satMut/fitModelCombined.R ${cond}.Combined.${type}.ModelCoefficients.txt $variantMatrix $replicates
+    Rscript "$helper" "$results" "${cond}_${rep}.${type}" "$thresh" "$pvalue" "${cond}.${type}.saturationMutagenesis.png"
     """
 }
 
+process fitModelCombined {
+    publishDir path: { "${params.outdir}/${cond}" }, mode: 'copy'
+    label 'longtime'
 
-process 'combinedStats' {
-  publishDir "$params.outdir/$cond", mode:'copy'
-  label 'shorttime'
+    input:
+    tuple val(cond), val(type), val(reps), path(matrices)
+    path helper
 
-  conda 'conf/mpraflow_r.yml'
+    output:
+    tuple val(cond), val(type), path("${cond}.Combined.${type}.ModelCoefficients.txt")
 
-  result = variantMatrixModelCoefficientsStatsForCombined.groupTuple(by: [0,2]).multiMap{i ->
-                            cond: i[0]
-                            type: i[2]
-                            replicate: i[1].join(" ")
-                            files: i[4]
-                          }
-
-  input:
-    val(cond) from result.cond
-    val(type) from result.type
-    val(replicates) from result.replicate
-    file statsFile from result.files
-  script:
-    stats = statsFile.collect{"$it"}.join(' ')
-  output:
-    tuple val(cond), val(type), file("${cond}.Combined.${type}.stats") into variantMatrixModelCoefficientsStatsCombined
-  shell:
+    script:
+    def files = matrices.collect { p -> "'${p}'" }.join(' ')
+    def replicates = reps.collect { r -> "'${r}'" }.join(' ')
     """
-    Rscript ${"$baseDir"}/src/satMut/combineStats.R ${cond}.Combined.${type}.stats $stats
-
+    python "$helper" "${cond}.Combined.${type}.ModelCoefficients.txt" $files $replicates
     """
 }
 
-process 'statsWithCoefficientCombined' {
-  publishDir "$params.outdir/$cond", mode:'copy'
-  label 'shorttime'
+process combinedStats {
+    publishDir path: { "${params.outdir}/${cond}" }, mode: 'copy'
+    label 'shorttime'
 
-  result = variantMatrixModelCoefficientsStatsCombined.concat(variantMatrixModelCoefficientsCombined).groupTuple(by: [0,1]).multiMap{i ->
-                            cond: i[0]
-                            type: i[1]
-                            files: i[2]
-                          }
+    input:
+    tuple val(cond), val(type), val(reps), path(stats)
+    path helper
 
-  input:
-    val(cond) from result.cond
-    val(type) from result.type
-    tuple file(stat), file(model) from result.files
-  output:
-    tuple val(cond), val(type), file("${cond}.Combined.${type}.ModelCoefficientsVsStats.txt") into variantMatrixModelCoefficientsVsStatsCombined
-  shell:
+    output:
+    tuple val(cond), val(type), path("${cond}.Combined.${type}.stats")
+
+    script:
+    def files = stats.collect { p -> "'${p}'" }.join(' ')
+    """
+    Rscript "$helper" "${cond}.Combined.${type}.stats" $files
+    """
+}
+
+process statsWithCoefficientCombined {
+    publishDir path: { "${params.outdir}/${cond}" }, mode: 'copy'
+    label 'shorttime'
+
+    input:
+    tuple val(cond), val(type), path(stats), path(model)
+
+    output:
+    tuple val(cond), val(type), path("${cond}.Combined.${type}.ModelCoefficientsVsStats.txt")
+
+    script:
     """
     (
-      echo -e "Position\\tBarcodes\\tDNA\\tRNA\\tCoefficient\\tStdError\\ttValue\\tpValue";
-      join -t"\$(echo -e '\\t')" <(sort $stat | sort) <( sed s/^X//g $model | sort );
-    ) > ${cond}.Combined.${type}.ModelCoefficientsVsStats.txt;
+        echo -e "Position\\tBarcodes\\tDNA\\tRNA\\tCoefficient\\tStdError\\ttValue\\tpValue"
+        join -t \$'\\t' <(sort "$stats") <(sed 's/^X//' "$model" | sort)
+    ) > "${cond}.Combined.${type}.ModelCoefficientsVsStats.txt"
     """
 }
 
+process plotStatsWithCoefficientCombined {
+    publishDir path: { "${params.outdir}/${cond}" }, mode: 'copy'
+    label 'shorttime'
 
-process 'plotStatsWithCoefficientCombined' {
-  publishDir "$params.outdir/$cond", mode:'copy'
-  label 'shorttime'
+    input:
+    tuple val(cond), val(type), path(results)
+    val thresh
+    val pvalue
+    path helper
 
-  conda 'conf/mpraflow_r.yml'
+    output:
+    tuple val(cond), val(type), path("${cond}.Combined.${type}.saturationMutagenesis.png")
 
-  input:
-    tuple val(cond), val(type), file(results) from variantMatrixModelCoefficientsVsStatsCombined
-    val(thresh) from params.thresh
-    val(pvalue) from params.pvalue
-  output:
-    tuple val(cond), val(type), file("${cond}.Combined.${type}.saturationMutagenesis.png") into combinedSatMutPlot
-  shell:
+    script:
     """
-    Rscript ${"$baseDir"}/src/satMut/plotElements.R $results ${cond}.Combined.${type} $thresh $pvalue ${cond}.Combined.${type}.saturationMutagenesis.png
+    Rscript "$helper" "$results" "${cond}.Combined.${type}" "$thresh" "$pvalue" "${cond}.Combined.${type}.saturationMutagenesis.png"
     """
+}
+
+// Step 1: Sort paired replicate IDs and paths together within each condition and matrix type.
+def groupedReplicates(inputRows) {
+    return inputRows.groupTuple(by: [0, 2]).map { cond, reps, type, files ->
+        def order = reps.indices.toList().sort { a, b -> reps[a] <=> reps[b] }
+        tuple(cond, type, order.collect { i -> reps[i] }, order.collect { i -> files[i] })
+    }
+}
+
+workflow {
+    if (params.containsKey('h') || params.containsKey('help')) {
+        helpMessage()
+        exit(0)
+    }
+    def experiment = params.containsKey('e') ? params.e : params.get('experimentFile', null)
+    if (!experiment) error('Specify the experiment CSV with --e or --experiment-file')
+    if (!params.containsKey('dir') || !params.containsKey('assignment')) error('Both --dir and --assignment are required')
+    def root = file(params.dir, checkIfExists: true)
+    def assignment = file(params.assignment, checkIfExists: true)
+    def seen = [] as Set
+    samples = channel.fromPath(experiment, checkIfExists: true).splitCsv(header: true).map { row ->
+        if (!row.Condition || !row.Replicate || !row.COUNTS || !seen.add([row.Condition, row.Replicate])) {
+            error("Missing or duplicated condition/replicate, or missing COUNTS in experiment CSV: ${row}")
+        }
+        tuple(row.Condition, row.Replicate, file(root.resolve(row.COUNTS), checkIfExists: true))
+    }
+    def src = projectDir.resolve('src/satMut')
+    simple = calc_assign_variantMatrix(assignment, samples, src.resolve('extractVariantMatrix.py'))
+    indels = calc_assign_variantMatrixWith1bpDel(assignment, samples, src.resolve('extractVariantMatrixHandleIndels.py'))
+    matrices = simple.mix(indels)
+
+    stats = summarizeVariantMatrix(matrices, src.resolve('summarizeVariantMatrix.py'))
+    models = fitModel(matrices, src.resolve('fitModel.R'))
+    results = statsWithCoefficient(stats.join(models, by: [0, 1, 2], failOnMismatch: true))
+    plotStatsWithCoefficient(results, params.thresh, params.pvalue, src.resolve('plotElements.R'))
+
+    pairs = groupedReplicates(results).flatMap { cond, type, reps, files ->
+        reps.indices.collectMany { i ->
+            reps.indices.findAll { j -> j > i }.collect { j -> tuple(cond, type, reps[i], reps[j], files[i], files[j]) }
+        }
+    }
+    plotCorrelation(pairs, params.thresh, src.resolve('plotCorrelation.py'))
+    pooledModels = fitModelCombined(groupedReplicates(matrices), src.resolve('fitModelCombined.py'))
+    pooledStats = combinedStats(groupedReplicates(stats), src.resolve('combineStats.R'))
+    pooled = statsWithCoefficientCombined(pooledStats.join(pooledModels, by: [0, 1], failOnMismatch: true))
+    plotStatsWithCoefficientCombined(pooled, params.thresh, params.pvalue, src.resolve('plotElements.R'))
 }

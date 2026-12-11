@@ -1,5 +1,6 @@
-#!/usr/bin/env python
+#!/usr/bin/env python3
 # -*- coding: ASCII -*-
+# Modified in the ziczhang/MPRAflow maintenance fork.
 
 """
 
@@ -26,7 +27,7 @@ def checkMinCoverage(barcode,regions,counts):
   for (elem,obs) in regions:
     rname,rrange = elem.split(":")
     if rname == fRegion:
-      rstart,rend = map(int,rrange.split("-"))
+      rstart,rend = list(map(int,rrange.split("-")))
       rstart = rstart-1-fStart
       rend = min(rend-1-fStart,rsize)
       for i in range(rstart,rend):
@@ -35,7 +36,7 @@ def checkMinCoverage(barcode,regions,counts):
       conflict+=1
   minCoverage = min(region[options.indel:-options.indel])
   if (minCoverage >= options.coverage) and (conflict/(1 if minCoverage == 0 else minCoverage) <= options.contamination):
-    sys.stdout.write("%s\t%s\t%d\t%d\n"%(barcode,",".join(map(lambda (x,y):"%dx%s"%(y,x),regions)),counts,minCoverage))
+    sys.stdout.write("%s\t%s\t%d\t%d\n"%(barcode,",".join(["%dx%s"%(x_y[1],x_y[0]) for x_y in regions]),counts,minCoverage))
   
 
 parser = OptionParser("%prog [options]")
@@ -54,7 +55,7 @@ if options.region != "":
     fStart = 1
     fEnd = None
 
-genome = pysam.Fastafile(options.reference)
+genome = pysam.FastaFile(options.reference)
 try:
   seq = genome.fetch(fRegion)
   if fEnd == None: fEnd = len(seq)

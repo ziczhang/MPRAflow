@@ -1,601 +1,223 @@
-#!/usr/bin/env nextflow
+// Modified in the ziczhang/MPRAflow maintenance fork.
 
-/*
-========================================================================================
-                         MPRAflow
-========================================================================================
-MPRA Analysis Pipeline. Started 2019-07-29.
-Library Association package
-
-#### Homepage / Documentation
-https://github.com/shendurelab/MPRAflow
-#### Authors
-Gracie Gordon <gracie.gordon@ucsf.edu>
-Max Schubach <max.schubach@bihealth.de>
-Sean Whalen <sean.whalen@gladstone.ucsf.edu>
-----------------------------------------------------------------------------------------
-*/
-
-def helpMessage() {
-    log.info"""
-    =========================================
-     shendurelab/MPRAflow v${params.version}
-    =========================================
-    Usage:
-
-    The typical command for running the pipeline is as follows:
-
-    nextflow run MPRA-nextflow -profile singularity,test
-
-    Mandatory arguments:
-      --fastq-insert                Full path to library association fastq for insert (must be surrounded with quotes)
-      --fastq-bc                    Full path to library association fastq for bc (must be surrounded with quotes)
-      --design                      Full path to fasta of ordered oligo sequences (must be surrounded with quotes)
-      --name                        Name of the association. Files will be named after this.
-
-    Options:
-      --fastq-insertPE              Full path to library association fastq for read2 if the library is paired end (must be surrounded with quotes)
-      --min-cov                     minimum coverage of bc to count it (default 3)
-      --min-frac                    minimum fraction of bc map to single insert (default 0.5)
-      --mapq                        map quality (default 30)
-      --baseq                       base quality (default 30)
-      --cigar                       require exact match ex: 200M (default none)
-      --outdir                      The output directory where the results will be saved and what will be used as a prefix (default outs)
-      --split                       Number read entries per fastq chunk for faster processing (default: 2000000)
-      --labels                      tsv with the oligo pool fasta and a group label (ex: positive_control) if no labels desired a file will be automatically generated
-
-    Extras:
-      --h, --help                   Print this help message
-      --email                       Set this parameter to your e-mail address to get a summary e-mail with details of the run sent to you when the workflow exits
-    """.stripIndent()
+def option(key, fallback) {
+    return params.containsKey(key) ? params[key] : fallback
 }
 
-/*
- * SET UP CONFIGURATION VARIABLES
- */
-
-// Show help message
-if (params.containsKey('h') || params.containsKey('help')){
-    helpMessage()
-    exit 0
+def inputFile(key) {
+    if (!params.containsKey(key)) error "Missing required option --${key}"
+    return file(params[key], checkIfExists: true, glob: false)
 }
 
-// Configurable variables
-params.email = false
-params.plaintext_email = false
-output_docs = file("$baseDir/docs/output.md")
-
-//defaults
-params.min_cov="3"
-params.min_frac="0.5"
-params.baseq="30"
-params.mapq="30"
-params.cigar="n"
-params.split=2000000
-
-
-// Validate inputs
-if ( !params.containsKey("name") ){
-    exit 1, "Pleas especify a name of this workflow using --name"
-}
-
-if ( params.containsKey("fastq-insert") ){
-    params.fastq_insert_file = file(params['fastq-insert'])
-    if( !params.fastq_insert_file.exists() ) exit 1, "Fastq insert file not found: ${params.fastq_insert_file}"
-} else {
-    exit 1, "Fastq insert file not specified with --fastq-insert"
-}
-
-if(params.containsKey("fastq-insertPE")){
-    params.fastq_insertPE_file = file(params['fastq-insertPE'])
-    if( !params.fastq_insertPE_file.exists() ) exit 1, "Fastq paired-end insert file not found: ${params.fastq_insertPE_file}"
-} else {
-  params.fastq_insertPE_file = null
-}
-
-// Fastq barcode file in params.fastq_bc_file
-if ( params.containsKey("fastq-bc")){
-    params.fastq_bc_file = file(params['fastq-bc'])
-    if( !params.fastq_bc_file.exists() ) exit 1, "Fastq barcode file not found: ${params.fastq_bc_file}"
-} else {
-    exit 1, "Fastq barcode file not specified with --fastq-bc"
-}
-
-// design file saved in params.design_file
-if ( params.containsKey("design")){
-    params.design_file=file(params.design)
-    if( !params.design_file.exists() ) exit 1, "Design file ${params.design} does not exist"
-} else {
-    exit 1, "Design file not specified with --design"
-}
-
-// label file saved in params.label_file
-if (params.containsKey("labels")){
-    params.label_file=file(params.labels)
-    if (!params.label_file.exists()) exit 1, "Label file ${params.label_file} does not exist"
-} else {
-    params.label_file=null
-}
-
-// Has the run name been specified by the user?
-//  this has the bonus effect of catching both -name and --name
-custom_runName = params.name
-if( !(workflow.runName ==~ /[a-z]+_[a-z]+/) ){
-  custom_runName = workflow.runName
-}
-
-
-
-// Header log info
-log.info """=======================================================
-                                          ,--./,-.
-          ___     __   __   __   ___     /,-._.--~\'
-    |\\ | |__  __ /  ` /  \\ |__) |__         }  {
-    | \\| |       \\__, \\__/ |  \\ |___     \\`-._,-`-,
-                                          `._,._,\'
-
-MPRAflow v${params.version}"
-======================================================="""
-def summary = [:]
-summary['Pipeline Name']    = 'MPRAflow'
-summary['Pipeline Version'] = params.version
-summary['Fastq insert']     = params.fastq_insert_file
-summary['fastq paired']     = params.fastq_insertPE_file
-summary['Fastq barcode']    = params.fastq_bc_file
-summary['design fasta']     = params.design_file
-summary['minimum BC cov']   = params.min_cov
-summary['map quality']      = params.mapq
-summary['base quality']     = params.baseq
-summary['cigar string']     = params.cigar
-summary['min % mapped']     = params.min_frac
-summary['Output dir']       = params.outdir
-summary['Run name'] = params.name
-summary['Working dir']      = workflow.workDir
-summary['Container Engine'] = workflow.containerEngine
-if(workflow.containerEngine) summary['Container'] = workflow.container
-summary['Current home']     = "$HOME"
-summary['Current user']     = "$USER"
-summary['Current path']     = "$PWD"
-summary['base directory']   = "$baseDir"
-summary['Script dir']       = workflow.projectDir
-summary['Config Profile']   = workflow.profile
-
-//summary['Thread fqdump']    = params.threadfqdump ? 'YES' : 'NO'
-//summary['Max CPUs']         = params.max_cpus
-//summary['Max Time']         = params.max_time
-
-
-if(params.email) summary['E-mail Address'] = params.email
-log.info summary.collect { k,v -> "${k.padRight(15)}: $v" }.join("\n")
-log.info "========================================="
-
-// Check that Nextflow version is up to date enough
-// try / throw / catch works for NF versions < 0.25 when this was implemented
-try {
-    if( ! nextflow.version.matches(">= $params.nf_required_version") ){
-        throw GroovyException('Nextflow version too old')
-    }
-} catch (all) {
-    log.error "====================================================\n" +
-              "  Nextflow version $params.nf_required_version required! You are running v$workflow.nextflow.version.\n" +
-              "  Pipeline execution will continue, but things may break.\n" +
-              "  Please run `nextflow self-update` to update Nextflow.\n" +
-              "============================================================"
-}
-
-
-
-
-/*
-* count fastq and bam length remove the illegal regex characters
-* and make label file if missing
-* contributions: Gracie Gordon & Max Schubach
-*/
-
-if (params.label_file != null) {
-    process 'count_bc' {
-        tag 'count'
-        label 'shorttime'
-        publishDir "${params.outdir}/${params.name}", mode:'copy'
-
-        input:
-            file(fastq_bc) from params.fastq_bc_file
-            file(design) from params.design_file
-            file(labels) from params.label_file
-        output:
-            file 'count_fastq.txt' into bc_ch
-            file "label_rmIllegalChars.txt" into fixed_label
-            file "design_rmIllegalChars.fa" into fixed_design
-        shell:
-            """
-            #!/bin/bash
-            ## Get rid of illegal regex characters
-            awk '{gsub(/\\[/,"_")}1' $labels > t_new_label.txt
-            awk '{gsub(/\\]/,"_")}1' t_new_label.txt > label_rmIllegalChars.txt
-
-
-            awk '{gsub(/\\[/,"_")}1' $design > t_new_design.txt
-            awk '{gsub(/\\]/,"_")}1' t_new_design.txt > design_rmIllegalChars.fa
-
-            zcat $fastq_bc | wc -l  > count_fastq.txt
-            """
-    }
-}
-
-/*
-* count fastq and bam length remove the illegal regex characters
-* and make design file
-* contributions: Gracie Gordon & Max Schubach
-*/
-
-if (params.label_file == null) {
-    process 'count_bc_nolab' {
-        tag 'count'
-        label 'shorttime'
-        publishDir "${params.outdir}/${params.name}", mode:'copy'
-
-        input:
-            file(fastq_bc) from params.fastq_bc_file
-            file(design) from params.design_file
-        output:
-            file 'count_fastq.txt' into bc_ch
-            file "label_rmIllegalChars.txt" into fixed_label
-            file "design_rmIllegalChars.fa" into fixed_design
-        shell:
-            """
-            #!/bin/bash
-            #CREATE LABEL FILE and remove illegal regex characters
-            awk -F'\t' 'BEGIN {OFS = FS} NR%2==1 {print substr(\$1,2,length(\$1)),"na"}' $design > labels.txt
-            awk '{gsub(/\\[/,"_")}1' labels.txt > t_new_label.txt
-            awk '{gsub(/\\]/,"_")}1' t_new_label.txt > label_rmIllegalChars.txt
-
-
-            awk '{gsub(/\\[/,"_")}1' $design | \\
-            awk '{gsub(/\\]/,"_")}1' | \\
-            sed 's/\\r//g' > design_rmIllegalChars.fa
-
-            zcat $fastq_bc | wc -l  > count_fastq.txt
-            """
-    }
-}
-
-
-/*
-* STEP 1: Align
-* Process 1A: create BWA reference
-* contributions: Gracie Gordon
-*/
-
-process 'create_BWA_ref' {
-    tag "make ref"
+process PREPARE_ASSOCIATION {
     label 'shorttime'
-
-    conda 'conf/mpraflow_py36.yml'
+    publishDir "${params.outdir}/${params.name}", mode: 'copy', saveAs: { f -> f in ['design_rmIllegalChars.fa', 'label_rmIllegalChars.txt', 'count_fastq.txt'] ? f : null }
 
     input:
-        file(design) from fixed_design
-        file(label) from fixed_label
+    path fw, stageAs: 'fw/input'
+    path bc, stageAs: 'bc/input'
+    path ref, stageAs: 'ref/input'
+    path rv, stageAs: 'rv/*'
+    path labels, stageAs: 'labels/*'
+    val batchSize
+    path helper
+
     output:
-        file "${design}.fai" into reference_fai
-        file "${design}.bwt" into reference_bwt
-        file "${design}.sa" into reference_sa
-        file "${design}.pac" into reference_pac
-        file "${design}.ann" into reference_ann
-        file "${design}.amb" into reference_amb
-        file "${design}.dict" into reference_dict
-    shell:
-        """
-        #!/bin/bash
-        bwa index -a bwtsw $design
-        samtools faidx $design
-        picard CreateSequenceDictionary REFERENCE=$design OUTPUT=$design".dict"
-        """
-}
+    path 'parts/p*', emit: chunks
+    path 'design_rmIllegalChars.fa', emit: design
+    path 'label_rmIllegalChars.txt', emit: labels
+    path 'count_fastq.txt', emit: lines
 
-/*
-*CHUNKING FASTQ
-*/
-
-Channel
-    .fromPath(params.fastq_insert_file)
-    .splitFastq( by: params.split, file: true )
-    .set{ R1_ch }
-
-if (params.fastq_insertPE_file != null) {
-    Channel
-        .fromPath(params.fastq_insertPE_file)
-        .splitFastq( by: params.split, file: true )
-        .set{ R3_ch }
-}
-
-
-
-/*
-*Process 1B: merge Paired end reads
-* contributions: Gracie Gordon
-*/
-if (params.fastq_insertPE_file != null) {
-    process 'PE_merge' {
-        tag 'merge'
-        label 'shorttime'
-
-        conda 'conf/mpraflow_py36.yml'
-
-        input:
-            file(fastq_insert) from R1_ch
-            file(fastq_insertPE) from R3_ch
-        output:
-            file "*merged.fastqjoin" into mergedPE
-        shell:
-            """
-            fastq-join $fastq_insert $fastq_insertPE -o ${fastq_insert}_merged.fastq
-            """
-    }
-}
-
-
-/*
-* Process 1C: align with BWA
-* contributions: Gracie Gordon
-*/
-
-//paired ends
-if (params.fastq_insertPE_file != null) {
-    process 'align_BWA_PE' {
-        tag "align"
-        label 'longtime'
-
-        conda 'conf/mpraflow_py36.yml'
-
-        input:
-            file(design) from fixed_design
-            file(chunk) from mergedPE
-            val(name) from params.name
-            file(reference_fai) from reference_fai
-            file reference_bwt from reference_bwt
-            file reference_sa from reference_sa
-            file reference_pac from reference_pac
-            file reference_ann from reference_ann
-            file reference_amb from reference_amb
-            file reference_dict from reference_dict
-        output:
-            file "${name}.${chunk}.sorted.bam" into s_bam
-            file '*count_bam.txt' into bam_ch
-        shell:
-            """
-            bwa mem $design $chunk | \
-            samtools sort - -o ${name}.${chunk}.sorted.bam
-
-            echo 'bam made'
-
-            samtools view ${name}.${chunk}.sorted.bam | head
-
-            samtools view ${name}.${chunk}.sorted.bam | \
-            wc -l > ${chunk}.count_bam.txt
-            """
-    }
-} else {
-    //single end
-    process 'align_BWA_S' {
-        tag "align"
-        label 'longtime'
-
-        conda 'conf/mpraflow_py36.yml'
-
-        input:
-            file(design) from fixed_design
-            file(chunk) from R1_ch
-            val(name) from params.name
-            file(reference_fai) from reference_fai
-            file reference_bwt from reference_bwt
-            file reference_sa from reference_sa
-            file reference_pac from reference_pac
-            file reference_ann from reference_ann
-            file reference_amb from reference_amb
-            file reference_dict from reference_dict
-        output:
-            file "${name}.${chunk}.sorted.bam" into s_bam
-            file '*count_bam.txt' into bam_ch
-        shell:
-            """
-            bwa mem $design $chunk | samtools sort - -o ${name}.${chunk}.sorted.bam
-            echo 'bam made'
-            samtools view ${name}.${chunk}.sorted.bam | head
-            samtools view ${name}.${chunk}.sorted.bam | wc -l > ${chunk}_count_bam.txt
-            """
-    }
-}
-
-/*
-*COLLCT FASTQ CHUNCKS
-*/
-
-process 'collect_chunks'{
-    label 'shorttime'
-
-    conda 'conf/mpraflow_py36.yml'
-
-    input:
-        file sbam_listFiles from s_bam.collect()
-        file count_bamFiles from bam_ch.collect()
-    output:
-        file 's_merged.bam' into s_merge
-        file 'count_merged.txt' into ch_merge
     script:
-        count_bam = count_bamFiles.join(' ')
-        sbam_list = sbam_listFiles.join(' ')
-    shell:
-        """
-        #collect sorted bams into one file
-        samtools merge all.bam $sbam_list
-        samtools sort all.bam -o s_merged.bam
-
-        #collect bam counts into one file
-
-        samtools view s_merged.bam | wc -l > count_merged.txt
-        """
+    def reverseOption = rv ? '--reverse rv/*' : ''
+    def labelOption = labels ? '--labels labels/*' : ''
+    """
+    python "${helper}" --forward "${fw}" --barcode "${bc}" --design "${ref}" ${reverseOption} ${labelOption} --split ${batchSize}
+    """
 }
 
-
-
-
-/*
-* Assign barcodes to element sequences
-* contributions: Sean Whalen
-*/
-
-process 'map_element_barcodes' {
-    tag "assign"
-    label "shorttime"
-    publishDir "${params.outdir}/${params.name}", mode:'copy'
-
-    conda 'conf/mpraflow_py36.yml'
-
+process INDEX_ASSOCIATION_DESIGN {
+    label 'shorttime'
     input:
-        val(name) from params.name
-        val(mapq) from params.mapq
-        val(baseq) from params.baseq
-        val(cigar) from params.cigar
-        file(fastq_bc) from params.fastq_bc_file
-        file count_fastq from bc_ch
-        file count_bam from ch_merge
-        file bam from s_merge
+    path design
     output:
-        file "${name}_coords_to_barcodes.pickle" into map_ch
-        file "${name}_barcodes_per_candidate-no_repeats-no_jackpots.feather" into count_table_ch
-        file "${name}_barcode_counts.pickle"
-    shell:
-        """
-        echo "test assign inputs"
-        echo ${mapq}
-        echo ${baseq}
-        echo $fastq_bc
-        zcat $fastq_bc | head
-
-        echo ${count_fastq}
-        echo ${count_bam}
-        cat ${count_fastq}
-        cat ${count_bam}
-
-        python ${"$baseDir"}/src/nf_ori_map_barcodes.py ${"$baseDir"} ${fastq_bc} ${count_fastq} \
-        $bam ${count_bam} ${name} ${mapq} ${baseq} ${cigar}
-        """
+    path 'ref.*'
+    script:
+    """
+    bwa index -p ref "${design}"
+    """
 }
 
-/*
-* Filter barcodes for minimum coverage and unique mapping
-* contributions: Gracie Gordon
-*/
-
-process 'filter_barcodes' {
-    tag "$filter"
-    label "shorttime"
-    publishDir "${params.outdir}/${params.name}", mode:'copy'
-
-    conda 'conf/mpraflow_py36.yml'
-
+process MATCH_ASSOCIATION_CHUNK {
+    tag "${chunk.name}"
+    label 'longtime'
     input:
-        val(min_cov) from params.min_cov
-        val(min_frac) from params.min_frac
-        val(out) from params.name
-        file(map) from map_ch
-        file(table) from count_table_ch
-        file(label) from fixed_label
+    path chunk
+    path design
+    path indexFiles
+    val aligner
+    val exactStrand
+    val maxEdits
+    val minOverlap
+    val mismatchPct
+    val mapq
+    val cigar
+    val baseq
+    val bcLength
+    path helper
+
     output:
-        file "${out}_filtered_coords_to_barcodes.pickle"
-        file "${out}_original_counts.png"
-        file "original_count_summary.txt"
-        file "${out}_filtered_counts.png"
-        file "filtered_count_summary.txt"
+    path '*.support.pickle', emit: support
+    path '*.audit.*', emit: evidence
 
-    shell:
-        """
-        python ${"$baseDir"}/src/nf_filter_barcodes.py ${out} ${map} ${table} \
-        ${min_cov} ${min_frac} $label
-        """
-}
-
-
-
-
-
-/*
- * Completion e-mail notification
- */
-/*
-workflow.onComplete {
-
-    // Set up the e-mail variables
-    def subject = "[MPRAflow] Successful: $workflow.runName"
-    if(!workflow.success){
-      subject = "[MPRAflow] FAILED: $workflow.runName"
+    script:
+    def match = """python "${helper}" chunk --reads reads.fq --design "${design}" --aligner ${aligner} \
+        --mapq ${mapq} --cigar '${cigar}' --baseq ${baseq} --bc-length ${bcLength} \
+        --output "${chunk.name}.support.pickle" --read-ids "${chunk}/read_ids.tsv.gz" """
+    def collectEvidence
+    if (aligner == 'mem') {
+        collectEvidence = "bwa mem ref reads.fq | ${match} --bam - --evidence - | samtools sort -T sort-tmp -o ${chunk.name}.audit.bam -"
+    } else {
+        def editOption = aligner == 'global' ? "--max-edits ${maxEdits}" : ''
+        collectEvidence = "${match} --exact-strand ${exactStrand} ${editOption} --evidence ${chunk.name}.audit.tsv.gz"
     }
-    def email_fields = [:]
-    email_fields['version'] = params.version
-    email_fields['runName'] = custom_runName ?: workflow.runName
-    email_fields['success'] = workflow.success
-    email_fields['dateComplete'] = workflow.complete
-    email_fields['duration'] = workflow.duration
-    email_fields['exitStatus'] = workflow.exitStatus
-    email_fields['errorMessage'] = (workflow.errorMessage ?: 'None')
-    email_fields['errorReport'] = (workflow.errorReport ?: 'None')
-    email_fields['commandLine'] = workflow.commandLine
-    email_fields['projectDir'] = workflow.projectDir
-    email_fields['summary'] = summary
-    email_fields['summary']['Date Started'] = workflow.start
-    email_fields['summary']['Date Completed'] = workflow.complete
-    email_fields['summary']['Pipeline script file path'] = workflow.scriptFile
-    email_fields['summary']['Pipeline script hash ID'] = workflow.scriptId
-    if(workflow.repository) email_fields['summary']['Pipeline repository Git URL'] = workflow.repository
-    if(workflow.commitId) email_fields['summary']['Pipeline repository Git Commit'] = workflow.commitId
-    if(workflow.revision) email_fields['summary']['Pipeline Git branch/tag'] = workflow.revision
-    email_fields['summary']['Nextflow Version'] = workflow.nextflow.version
-    email_fields['summary']['Nextflow Build'] = workflow.nextflow.build
-    email_fields['summary']['Nextflow Compile Timestamp'] = workflow.nextflow.timestamp
+    """
+    set -o pipefail
+    if [[ -f "${chunk}/reverse.fq" ]]; then
+        fastq-join -m ${minOverlap} -p ${mismatchPct} "${chunk}/forward.fq" "${chunk}/reverse.fq" -o /dev/null -o /dev/null -o reads.fq
+    else
+        ln -s "${chunk}/forward.fq" reads.fq
+    fi
+    ${collectEvidence}
+    rm -f reads.fq
+    """
+}
 
-    // Render the TXT template
-    def engine = new groovy.text.GStringTemplateEngine()
-    def tf = new File("$baseDir/assets/email_template.txt")
-    def txt_template = engine.createTemplate(tf).make(email_fields)
-    def email_txt = txt_template.toString()
+process PUBLISH_ASSOCIATION_EVIDENCE {
+    label 'longtime'
+    publishDir "${params.outdir}/${params.name}", mode: 'copy', failOnError: true
+    input:
+    path chunks
+    val prefix
+    val aligner
 
-    // Render the HTML template
-    def hf = new File("$baseDir/assets/email_template.html")
-    def html_template = engine.createTemplate(hf).make(email_fields)
-    def email_html = html_template.toString()
+    output:
+    path(aligner != 'mem' ? "${prefix}_association_reads.tsv.gz" : "${prefix}_association.bam")
+    path "${prefix}_association.bam.bai", optional: true
 
-    // Render the sendmail template
-    def smail_fields = [ email: params.email, subject: subject, email_txt: email_txt, email_html: email_html, baseDir: "$baseDir", attach1: "$baseDir/results/Documentation/pipeline_report.html", attach2: "$baseDir/results/pipeline_info//MPRAflow_report.html", attach3: "$baseDir/results/pipeline_info//MPRAflow_timeline.html" ]
-    def sf = new File("$baseDir/assets/sendmail_template.txt")
-    def sendmail_template = engine.createTemplate(sf).make(smail_fields)
-    def sendmail_html = sendmail_template.toString()
+    script:
+    def distanceColumn = aligner == 'global' ? '\tedit_distance' : ''
+    if (aligner != 'mem')
+        """
+        set -o pipefail
+        export LC_ALL=C
+        printf 'read_id\tbarcode\tmin_barcode_phred\tmatch_status\tcre\tread_filter${distanceColumn}\n' | gzip -nc > ${prefix}_association_reads.tsv.gz
+        printf '%s\\0' p*.audit.tsv.gz | xargs -0 cat -- >> ${prefix}_association_reads.tsv.gz
+        """
+    else
+        """
+        export LC_ALL=C
+        parts=(p*.audit.bam)
+        if [[ \${#parts[@]} == 1 ]]; then
+            ln -L "\${parts[0]}" ${prefix}_association.bam || cp "\${parts[0]}" ${prefix}_association.bam
+        else
+            printf '%s\n' "\${parts[@]}" > chunks.list
+            samtools merge -c -p -b chunks.list -o ${prefix}_association.bam
+        fi
+        samtools quickcheck ${prefix}_association.bam
+        samtools index ${prefix}_association.bam
+        """
+}
 
-    // Send the HTML e-mail
-    if (params.email) {
-        try {
-          if( params.plaintext_email ){ throw GroovyException('Send plaintext e-mail, not HTML') }
-          // Try to send HTML e-mail using sendmail
-          [ 'sendmail', '-t' ].execute() << sendmail_html
-          log.info "[/MPRAflow] Sent summary e-mail to $params.email (sendmail)"
-        } catch (all) {
-          // Catch failures and try with plaintext
-          [ 'mail', '-s', subject, params.email ].execute() << email_txt
-          log.info "[/MPRAflow] Sent summary e-mail to $params.email (mail)"
+process ASSIGN_ASSOCIATION_BARCODES {
+    label 'longtime'
+    publishDir "${params.outdir}/${params.name}", mode: 'copy'
+    input:
+    path chunks
+    path lines
+    path labels
+    val prefix
+    val aligner
+    val exactStrand
+    val maxEdits
+    val minCov
+    val minFrac
+    path helper
+    path filterHelper
+
+    output:
+    path "${prefix}_*.pickle"
+    path "${prefix}_*.feather"
+    path "${prefix}_*.png"
+    path "${prefix}_association_qc.tsv"
+    path '*_count_summary.txt'
+    path 'count_merged.txt'
+
+    script:
+    def editOption = aligner == 'global' ? "--max-edits ${maxEdits}" : ''
+    def strandOption = aligner != 'mem' ? "--exact-strand ${exactStrand}" : ''
+    """
+    python "${helper}" combine --aligner ${aligner} ${strandOption} ${editOption} --chunks *.support.pickle --raw-lines "${lines}" --prefix "${prefix}"
+    python "${filterHelper}" "${prefix}" "${prefix}_coords_to_barcodes.pickle" \
+        "${prefix}_barcodes_per_candidate-no_repeats-no_jackpots.feather" ${minCov} ${minFrac} "${labels}"
+    """
+}
+
+workflow {
+    if (option('help', false) || option('h', false)) {
+        log.info '''MPRAflow association
+  nextflow run association.nf --name LIBRARY --design DESIGN.fa --fastq-insert INSERT.fq.gz --fastq-bc BARCODE.fq.gz
+  --fastq-insertPE FILE        reverse insert FASTQ for paired-end merging
+  --min-overlap N             minimum paired-end overlap in bases (15)
+  --max-mismatch-pct N        maximum paired-end overlap difference in percent (8)
+  --aligner exact|global|mem full-length exact (default), Edlib global, or BWA-MEM on both strands
+  --max-edits N               required for global: maximum substitutions + inserted/deleted bases
+  --exact-strand MODE         insert orientation relative to design FASTA: forward (default), reverse, both
+  --mapq N --cigar CIGAR      BWA primary alignment filters (30 and no CIGAR filter)
+  --baseq Q --bc-length N     minimum barcode Phred score (30), exact barcode length (default unrestricted)
+  --min-cov N --min-frac F    minimum per-CRE barcode support (3) and fraction (0.5)
+  --labels FILE               optional two-column TSV, CRE identifier and label
+  --split N --outdir DIR      records per chunk (2000000) and output directory (outs)
+
+  Exact and global matching save <name>_association_reads.tsv.gz. BWA-MEM saves <name>_association.bam
+  and its index. These files and the assignment dictionary are in <outdir>/<name>/.'''
+    } else {
+        def prefix = option('name', '').toString()
+        if (!(prefix ==~ /[A-Za-z0-9_][A-Za-z0-9_.-]*/)) error 'Supply a file-safe association --name'
+        def aligner = option('aligner', 'exact')
+        if (!(aligner in ['exact','global','mem'])) error '--aligner must be exact, global or mem'
+        def maxEdits = option('maxEdits', '').toString()
+        if (aligner == 'global' && (!(maxEdits ==~ /[0-9]+/) || !maxEdits.isInteger())) error '--aligner global requires a nonnegative integer --max-edits'
+        if (aligner != 'global' && params.containsKey('maxEdits')) error '--max-edits requires --aligner global'
+        def exactStrand = option('exactStrand', 'forward')
+        if (!(exactStrand in ['forward','reverse','both'])) error '--exact-strand must be forward, reverse or both'
+        if (aligner == 'mem' && params.containsKey('exactStrand')) error '--exact-strand requires --aligner exact or global'
+        def minCov = option('minCov', 3).toString().toInteger()
+        def minFrac = option('minFrac', 0.5).toString().toBigDecimal()
+        def batchSize = option('split', 2000000).toString().toInteger()
+        def minOverlap = option('minOverlap', 15).toString().toInteger()
+        def mismatchPct = option('maxMismatchPct', 8).toString().toInteger()
+        def bcLength = option('bcLength', 0).toString().toInteger()
+        def baseq = option('baseq', 30).toString().toInteger()
+        def mapq = option('mapq', 30).toString().toInteger()
+        def cigar = option('cigar', 'n').toString()
+        if (minCov < 0 || minFrac < 0 || minFrac > 1) error 'Require --min-cov >= 0 and --min-frac between 0 and 1'
+        if (batchSize < 1 || minOverlap < 1 || mismatchPct < 0 || mismatchPct > 100) error 'Invalid FASTQ chunk size, minimum overlap or mismatch percentage'
+        if (bcLength < 0 || baseq < 0 || baseq > 93) error 'Invalid barcode length or minimum Phred score'
+        if (!(cigar ==~ /n|(?:[1-9][0-9]*[MIDNSHP=X])+/)) error 'Invalid --cigar value'
+        if (aligner != 'mem' && (params.containsKey('mapq') || params.containsKey('cigar'))) {
+            log.warn '--mapq and --cigar apply only to BWA-MEM.'
         }
+        def reverse = params.containsKey('fastqInsertPE') ? inputFile('fastqInsertPE') : []
+        def labels = params.containsKey('labels') ? inputFile('labels') : []
+        PREPARE_ASSOCIATION(inputFile('fastqInsert'), inputFile('fastqBc'), inputFile('design'), reverse, labels,
+            batchSize, file("${projectDir}/src/prepare_association.py"))
+        def indexes = aligner == 'mem' ? INDEX_ASSOCIATION_DESIGN(PREPARE_ASSOCIATION.out.design) : []
+        def helper = file("${projectDir}/src/association_matches.py")
+        MATCH_ASSOCIATION_CHUNK(PREPARE_ASSOCIATION.out.chunks.flatten(), PREPARE_ASSOCIATION.out.design, indexes,
+            aligner, exactStrand, maxEdits, minOverlap, mismatchPct, mapq, cigar, baseq, bcLength, helper)
+        PUBLISH_ASSOCIATION_EVIDENCE(MATCH_ASSOCIATION_CHUNK.out.evidence.collect(), prefix, aligner)
+        ASSIGN_ASSOCIATION_BARCODES(MATCH_ASSOCIATION_CHUNK.out.support.collect(), PREPARE_ASSOCIATION.out.lines,
+            PREPARE_ASSOCIATION.out.labels, prefix, aligner, exactStrand, maxEdits, minCov, minFrac, helper, file("${projectDir}/src/nf_filter_barcodes.py"))
     }
-
-    // Write summary e-mail HTML to a file
-    def output_d = new File( "${params.outdir}/Documentation/" )
-    if( !output_d.exists() ) {
-      output_d.mkdirs()
-    }
-    def output_hf = new File( output_d, "pipeline_report.html" )
-    output_hf.withWriter { w -> w << email_html }
-    def output_tf = new File( output_d, "pipeline_report.txt" )
-    output_tf.withWriter { w -> w << email_txt }
-
-    log.info "[/MPRAflow] Pipeline Complete"
-
 }
-
-*/

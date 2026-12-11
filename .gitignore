@@ -1,3 +1,4 @@
+# Modified in the ziczhang/MPRAflow maintenance fork.
 # Don't track content of these folders
 data/
 work/
@@ -37,3 +38,8 @@ input_files/
 # Sphinx documentation
 _build
 .DS_Store
+
+# Local analysis reports, per-read tables, backups and workflow outputs
+/validation/
+/maintenance-validation/
+__pycache__/

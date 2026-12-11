@@ -13,13 +13,11 @@ Input files
 
 Fastq Files
 -----------
-3 Fastq files from library association sequencing
---Reference sequencing, 1 forward and 1 reverse read
---Barcode sequence, 1 read covering the barcode
+Supply the forward insert, reverse insert and barcode FASTQs in matching cluster order. Cluster IDs are compared after stripping read-number suffixes. The barcode read must cover the requested barcode length.
 
 Reference file
 ---------------
-Fasta file of  the referencesequence describing the mutated sequence
+A FASTA file with one reference sequence for the mutagenized region.
 
 Example file:
 
@@ -62,13 +60,13 @@ Processes
 Processes run by nextflow in the Association Saturation Mutagenesis Utility.
 
 clean_design
-  Removes any illegal characters (defined by Piccard) in the reference file.
+  Replaces square brackets in the reference with underscores.
 
 create_BWA_ref
-  Creates a BWA reference based on the design file
+  Builds the BWA index, FASTA index and sequence dictionary from the cleaned reference using BWA and samtools.
 
 get_name
-  Recieves the name written in the header of the reference fasta file
+  Reads the sequence identifier from the FASTA index.
 
 create_BAM
   Merges the forward and reverse reads and stores them in BAM format. This is run for each chunk.

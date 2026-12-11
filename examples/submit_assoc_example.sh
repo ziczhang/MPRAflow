@@ -13,13 +13,10 @@
 ##$ -t 1-10                        #-- remove first '#' to specify the number of
                                    #-- tasks if desired (see Tips section)
 
-source ~/miniconda3/bin/activate mpraflow_py36
+# Submit from the repository root after creating the MPRAflow Conda environment.
+# Modified in the ziczhang/MPRAflow maintenance fork.
+set -eu
 
-
-dir='$FASTQ_PATH'
-pref=$x
-
-echo $pref
-
-nextflow run association.nf --fastq_insert ${dir}${pref}"_R1_001.fastq.gz" --fastq_insertPE ${dir}${pref}"_R3_001.fastq.gz" --design "example_design.fa" --fastq_bc ${dir}${pref}"_R2_001.fastq.gz"
-
+conda run --no-capture-output -n MPRAflow nextflow run association.nf --name "${LIBRARY:?set the library name}" \
+  --fastq-insert "${INSERT_R1:?set the insert FASTQ}" --fastq-insertPE "${INSERT_R2:?set the paired insert FASTQ}" \
+  --fastq-bc "${BARCODES:?set the barcode FASTQ}" --design "${DESIGN:?set the design FASTA}"

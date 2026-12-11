@@ -13,7 +13,10 @@
 ##$ -t 1-10                        #-- remove first '#' to specify the number of
                                    #-- tasks if desired (see Tips section)
 
-source ~/miniconda3/bin/activate mpraflow_py36
+# Submit from the repository root after creating the MPRAflow Conda environment.
+# Modified in the ziczhang/MPRAflow maintenance fork.
+set -eu
 
-nextflow run count.nf --dir "~/MPRA_nextflow/bulk_fastq_data" --e "example_experiment.csv" --design 'example_design.fa' --association 'example_association_dictionary.p' --merge_intersect "TRUE"
-
+conda run --no-capture-output -n MPRAflow nextflow run count.nf --dir "${FASTQ_DIR:?set the FASTQ directory}" \
+  --e "${EXPERIMENT_FILE:?set the experiment CSV from the quickstart}" --design "${DESIGN:?set the design FASTA}" \
+  --association "${ASSOCIATION:?set the barcode assignment pickle}" --merge_intersect true

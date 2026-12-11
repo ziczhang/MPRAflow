@@ -1,5 +1,6 @@
-#!/usr/bin/env python
-# -*- coding: ASCII -*-
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+# Modified in the ziczhang/MPRAflow maintenance fork.
 
 """
 Extract the index sequence from the middle and end of an Illumina run. Separates reads for Paired End runs.
@@ -16,7 +17,9 @@ Extract the index sequence from the middle and end of an Illumina run. Separates
 import sys
 import os
 import string
-table = string.maketrans('.','N')
+from contextlib import ExitStack
+from itertools import zip_longest
+table = str.maketrans('.','N')
 
 import pysam
 from collections import defaultdict
@@ -27,6 +30,15 @@ ireadlength1 = None
 ireadlength2 = None
 
 INF_QUALITY = 200
+
+def get_min_qual(qualstring,qualN):
+  cmin = INF_QUALITY
+  allowZero = 1
+  for pos,i in enumerate([ord(x)-33 for x in qualstring]):
+    if (len(qualN) > pos) and qualN[pos] == "N": continue
+    if allowZero > 0 and i == 0: allowZero -= 1
+    elif i < cmin: cmin = i
+  return cmin
 
 def read_sequence_file(infile,sec_read_start=None):
   global options
@@ -39,7 +51,7 @@ def read_sequence_file(infile,sec_read_start=None):
   if options.nextera and ireadl2 != None:
     for seqid, seq, qual in read_fastq(infile):
       seq = seq.translate(table)
-      if qual != None and options.qualityoffset != 33: qual = "".join(map(lambda x:chr(ord(x)-options.qualityoffset+33),qual))
+      if qual != None and options.qualityoffset != 33: qual = "".join([chr(ord(x)-options.qualityoffset+33) for x in qual])
       if sec_read_start == None: 
         if qual != None:
           yield seqid,seq[-(ireadlength1+ireadlength2):-ireadlength2],qual[-(ireadlength1+ireadlength2):-ireadlength2],seq[-ireadlength2:],qual[-ireadlength2:],seq[:-(ireadlength1+ireadlength2)],qual[:-(ireadlength1+ireadlength2)],None,None
@@ -54,7 +66,7 @@ def read_sequence_file(infile,sec_read_start=None):
   else:
     for seqid, seq, qual in read_fastq(infile):
       seq = seq.translate(table)
-      if qual != None and options.qualityoffset != 33: qual = "".join(map(lambda x:chr(ord(x)-options.qualityoffset+33),qual))
+      if qual != None and options.qualityoffset != 33: qual = "".join([chr(ord(x)-options.qualityoffset+33) for x in qual])
       if sec_read_start == None:
         if qual != None:
           yield seqid,seq[-ireadlength1:],qual[-ireadlength1:],"",None,seq[:-ireadlength1],qual[:-ireadlength1],None,None
@@ -72,11 +84,25 @@ def read_sequence_file(infile,sec_read_start=None):
           else:
             yield seqid,seq[(sec_read_start-ireadlength1):sec_read_start],None,seq[ireadl2:],None,seq[:(sec_read_start-ireadlength1)],None,seq[sec_read_start:ireadl2],None
 
-  raise StopIteration
-
+# Step 1: Match FASTQ read IDs before yielding barcode reads and their optional UMI.
+def read_paired_fastqs(paths):
+  with ExitStack() as stack:
+    streams = [stack.enter_context(pysam.FastxFile(path)) for path in paths]
+    for index, records in enumerate(zip_longest(*streams), 1):
+      if None in records:
+        raise ValueError(f"FASTQ record count differs at record {index}: {paths}")
+      ids = [r.name.rsplit("/", 1)[0] if r.name.endswith(("/1","/2","/3")) else r.name for r in records]
+      if len(set(ids)) != 1:
+        raise ValueError(f"FASTQ identifiers differ at record {index}: {ids}")
+      if any(not r.sequence or r.quality is None or len(r.sequence) != len(r.quality) for r in records):
+        raise ValueError(f"Invalid FASTQ sequence or quality at record {index}: {ids[0]}")
+      fw, rev = records[:2]
+      umi = records[2] if len(records) == 3 else None
+      yield ids[0], "", None, umi.sequence.translate(table) if umi else "", umi.quality if umi else None, fw.sequence.translate(table), fw.quality, rev.sequence.translate(table), rev.quality
 
 parser = OptionParser("%prog [options] seq_files")
 parser.add_option("-p","--PIPE",dest="pipe",help="Read from and write to PIPE",default=False,action="store_true")
+parser.add_option("--paired-fastq", action="store_true", help="Read synchronized forward, reverse and optional UMI FASTQ files.")
 parser.add_option("-s","--start",dest="start",help="First base of the second read (default None)",type='int')
 parser.add_option("-l","--ireadlength",dest="ireadlength1",help="Length of index read (in case it is longer than the indexes in the index file provided)",type="int",default=0)
 parser.add_option("-m","--2nd_ireadlength",dest="ireadlength2",help="Length of a second index read (in case it is longer than the indexes in the index file provided)",type="int",default=0)
@@ -99,6 +125,11 @@ group.add_option("-v", "--verbose", dest="verbose", help="Turn all messages on",
 parser.add_option_group(group)
 
 (options, args) = parser.parse_args()
+
+if options.paired_fastq and (not options.pipe or len(args) not in (2, 3)):
+  parser.error("--paired-fastq requires -p and forward, reverse, and optional UMI files")
+if options.paired_fastq and (options.qualityoffset != 33 or options.quality or options.start or options.nextera or options.ireadlength1 or options.ireadlength2):
+  parser.error("--paired-fastq uses Phred+33 and separate, untrimmed FASTQ records")
 
 if options.outprefix == "":
   sys.stderr.write("Outprefix can not be empty!\n")
@@ -128,7 +159,7 @@ options.qualityN_2nd = options.qualityN_2nd.upper()
 ## CREATE OUTPUT FILE(S)/STREAM
 fileflags = 'wb'
 if options.SAM: fileflags = 'w'
-SAMheader = { 'HD': {'VN': '1.4','SO':'queryname'}, 'SQ': [{'LN': 0, 'SN': '*'}] }
+SAMheader = {'HD': {'VN': '1.4', 'SO': 'queryname'}}
 if options.readgroup != "":
   SAMheader['RG'] = [{'ID': options.readgroup, "PL":"Illumina", "LB": options.readgroup, "SM": options.readgroup }]
 
@@ -137,11 +168,11 @@ outfiles = {}
 
 if options.pipe:
   if options.verbose: sys.stderr.write("BAM/SAM output on stdout...\n")
-  outfiles[None] = [pysam.Samfile( "-", fileflags, header = SAMheader),0,None]
+  outfiles[None] = [pysam.AlignmentFile( "-", fileflags, header = SAMheader),0,None]
 else:
     outfilename = options.outdir+options.outprefix+".bam"
     if options.verbose: sys.stderr.write("Creating: %s\n"%outfilename)
-    outfiles[None] = [pysam.Samfile( outfilename , fileflags, header = SAMheader),0,None]
+    outfiles[None] = [pysam.AlignmentFile( outfilename , fileflags, header = SAMheader),0,None]
 
 files = args
 if options.pipe: files = [None]
@@ -152,7 +183,8 @@ for filename in files:
   else:
     infile = open(filename)
 
-  for seqid,oindseq1,oindqual1,oindseq2,oindqual2,r1,q1,r2,q2 in read_sequence_file(infile,sec_read_start=options.start):
+  records = read_paired_fastqs(args) if options.paired_fastq else read_sequence_file(infile,sec_read_start=options.start)
+  for seqid,oindseq1,oindqual1,oindseq2,oindqual2,r1,q1,r2,q2 in records:
     #print seqid,oindseq1,oindqual1,oindseq2,oindqual2,r1,q1,r2,q2
     is_qcfail = False
     cind = None
@@ -185,7 +217,7 @@ for filename in files:
       tags.append(("YJ",oindqual2))
 
     if is_qcfail: tags.append(("ZQ","I"))
-    forward = pysam.AlignedRead()
+    forward = pysam.AlignedSegment()
     forward.qname = seqid
     forward.seq = r1
     if q1 != None: forward.qual = q1
@@ -198,7 +230,7 @@ for filename in files:
     if r2 != None:
       forward.is_read1 = True
       forward.is_paired = True
-      reverse = pysam.AlignedRead()
+      reverse = pysam.AlignedSegment()
       reverse.qname = seqid
       reverse.is_read2 = True
       reverse.is_paired = True
@@ -222,7 +254,7 @@ for filename in files:
   # REMOVE EMPTY FILES AND PRINT SUMMARY
   summary = []
   closed = False
-  for tag,value in outfiles.iteritems():
+  for tag,value in outfiles.items():
     if value[2] != None and not closed: 
       value[0].close()
       close = True
@@ -230,7 +262,7 @@ for filename in files:
       try:
         if options.verbose: sys.stderr.write("Removing: %s\n"%(value[2]))
         os.remove(value[2])
-      except: sys.stderr.write("Error: Removing output files %s %s\n"(value[2]))
+      except: sys.stderr.write("Error: Removing output file %s\n"%(value[2]))
     elif options.summary:
       sys.stderr.write("Summary: Wrote %10d sequences\n"%value[1])
 

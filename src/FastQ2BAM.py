@@ -1,4 +1,4 @@
-#!/usr/bin/env python
+#!/usr/bin/env python3
 # -*- coding: ASCII -*-
 
 """
@@ -58,12 +58,12 @@ SAMheader = { 'HD': {'VN': '1.4','SO':'queryname'}, 'SQ': [{'LN': 0, 'SN': '*'}]
 if options.verbose: sys.stderr.write("Creating output file/stream...\n")
 outfile = None
 if options.pipe:
-  outfile = [pysam.Samfile( "-", fileflags, header = SAMheader),0]
+  outfile = [pysam.AlignmentFile( "-", fileflags, header = SAMheader),0]
   if options.verbose: sys.stderr.write("BAM/SAM output on stdout...\n")
 else:
   outfilename = options.outdir+options.outprefix+".bam"
   if options.verbose: sys.stderr.write("Creating: %s\n"%outfilename)
-  outfile = [pysam.Samfile( outfilename , fileflags, header = SAMheader),0]
+  outfile = [pysam.AlignmentFile( outfilename , fileflags, header = SAMheader),0]
 
 files = args
 if options.pipe: files = [None]
@@ -77,7 +77,7 @@ for filename in files:
   for seqid, seq, qual in read_fastq(infile):
     seqid = seqid.split()[0]
     seq2,qual2 = None,None
-    if qual != None and options.qualityoffset != 33: qual = "".join(map(lambda x:chr(ord(x)-options.qualityoffset+33),qual))
+    if qual != None and options.qualityoffset != 33: qual = "".join([chr(ord(x)-options.qualityoffset+33) for x in qual])
     if options.start != None:
       seq2 = seq[options.start:]
       seq = seq[:options.start]
@@ -85,7 +85,7 @@ for filename in files:
         qual2 = qual[options.start:]
         qual = qual[:options.start]
 
-    forward = pysam.AlignedRead()
+    forward = pysam.AlignedSegment()
     forward.qname = seqid
     forward.seq = seq
     if qual != None: forward.qual = qual
@@ -96,7 +96,7 @@ for filename in files:
     if seq2 != None:
       forward.is_read1 = True
       forward.is_paired = True
-      reverse = pysam.AlignedRead()
+      reverse = pysam.AlignedSegment()
       reverse.qname = seqid
       reverse.is_read2 = True
       reverse.is_paired = True

@@ -1,5 +1,6 @@
-#!/usr/bin/env python
+#!/usr/bin/env python3
 # -*- coding: ASCII -*-
+# Modified in the ziczhang/MPRAflow maintenance fork.
 
 """
 
@@ -20,7 +21,7 @@ parser = OptionParser("%prog [options]")
 
 for filename in args:
   if os.path.exists(filename):
-    infile = gzip.open(filename)
+    infile = gzip.open(filename, "rt")
     header = []
     totals = defaultdict(int)
     DNA = defaultdict(int)
@@ -29,7 +30,7 @@ for filename in args:
       if line.startswith("#"):
         header = line[1:].split()[1:]
       else:
-        fields = map(int,line.split()[1:])
+        fields = list(map(int,line.split()[1:]))
         for enum,(cid,count) in enumerate(zip(header,fields)):
           totals[cid]+=count
           if enum > 1 and count > 0:
@@ -38,6 +39,6 @@ for filename in args:
     infile.close()
     
     outfile = open(filename+".stats",'w')
-    for key,value in sorted(totals.iteritems()):
+    for key,value in sorted(totals.items()):
       outfile.write("%s\t%d\t%d\t%d\n"%(key,value,DNA[key],RNA[key]))
     outfile.close()

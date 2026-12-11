@@ -1,5 +1,6 @@
-#!/usr/bin/env python
+#!/usr/bin/env python3
 # -*- coding: ASCII -*-
+# Modified in the ziczhang/MPRAflow maintenance fork.
 
 """
 
@@ -23,7 +24,7 @@ from optparse import OptionParser,OptionGroup
 import string
 
 from MergeTrimReads import set_adapter_sequences, set_options, set_keys, process_SR, process_PE
-table = string.maketrans('TGCA','ACGT') # COMPLEMENT DNA
+table = str.maketrans('TGCA','ACGT') # COMPLEMENT DNA
 
 maxadapter_comp = 30
 min_length = 5
@@ -52,7 +53,7 @@ def add_quality_flag(tags,qtype):
 # CREATE NEW BAM READ FROM ORIGINAL READS AND MERGED SEQUENCE/QUALITY
 def create_new_read(new_seq,new_qual,read1,read2):
   global notified
-  new = pysam.AlignedRead()
+  new = pysam.AlignedSegment()
   if not read1.qname.startswith("M_"): new.qname = "M_"+read1.qname
   else: new.qname = read1.qname
   new.seq = new_seq
@@ -87,7 +88,7 @@ def create_new_read(new_seq,new_qual,read1,read2):
         new_tags.append((tag,value))
       else: # NEW TAG
         new_tags.append((tag,value))
-  for tag,value in htags.iteritems():
+  for tag,value in htags.items():
     if tag not in stags: new_tags.append((tag,value))
   new.tags = new_tags
   return new
@@ -109,12 +110,13 @@ group.add_option("--mergeoverlap",dest="mergeoverlap",help="Merge PE reads of mo
 group.add_option("--onlyoverlap",dest="onlyoverlap",help="Only sequence overlapping between two reads (default False)",default=False,action="store_true")
 group.add_option("-f", "--adapterFirstRead", dest="adapter_F", help="Adapter that is observed after the forward read (def. Multiplex: %s)"%options_adapter_F[:maxadapter_comp],default=options_adapter_F)
 group.add_option("-s", "--adapterSecondRead", dest="adapter_S", help="Adapter that is observed after the reverse read (def. Multiplex: %s)"%options_adapter_S[:maxadapter_comp],default=options_adapter_S)
-group.add_option("-c", "--FirstReadChimeraFilter", dest="adapter_chimera", help="If the forward read looks like this sequence, the cluster is filtered out. Provide several sequences separated by comma.(def. Multiplex: %s)"%(",".join(map(lambda x:x[:maxadapter_comp],options_adapter_chimera.split(',')))),default=options_adapter_chimera)
+group.add_option("-c", "--FirstReadChimeraFilter", dest="adapter_chimera", help="If the forward read looks like this sequence, the cluster is filtered out. Provide several sequences separated by comma.(def. Multiplex: %s)"%(",".join([x[:maxadapter_comp] for x in options_adapter_chimera.split(',')])),default=options_adapter_chimera)
 group.add_option("-k","--key",dest="key",help="Key sequence with which each sequence starts. Comma separate for forward and reverse reads. (def. '')",default="")
 group.add_option("-i","--allowMissing",dest="allowMissing",help="Allow one base in one key to be missing or wrong. (def. False)",default=False,action="store_true")
 group.add_option("-t","--trimCutoff",dest="trimCutoff",help="Lowest number of adapter bases to be observed for Single Read trimming (default 1)",default=1,type="int")
 group.add_option("--insertOne",dest="insertOne",help="For reads failing regular merging (not overlapping read ends!), check whether they can be merged by inserting 1 base (default off)",default=False,action="store_true")
 group.add_option("--noSecondTrim",dest="noSecondTrim",help="Do not trim single end reads starting in T_ (def. False)",default=False,action="store_true")
+group.add_option("--barcode-length", type="int", help="Set count-mode overlap from the forward, reverse and barcode lengths for each pair.")
 group.add_option("--minoverlap",dest="minoverlap",help="Minimum overlap of merged PE reads (default 11)",default=11,type="int")
 parser.add_option_group(group)
 (options, args) = parser.parse_args()
@@ -160,11 +162,14 @@ count_chimera = 0
 
 for filename in files:
   if filename == None:
-    infile = pysam.Samfile( "-", 'rb' )
+    infile = pysam.AlignmentFile('-', 'rb', check_sq=False)
   else:
-    infile = pysam.Samfile( filename, 'rb' )
+    infile = pysam.AlignmentFile(filename, 'rb', check_sq=False)
 
-  cheader = infile.header
+  cheader = infile.header.to_dict()
+  # Older MPRAflow unaligned BAMs contain a zero-length placeholder reference.
+  if cheader.get('SQ') == [{'SN': '*', 'LN': 0}]:
+    del cheader['SQ']
   if ('HD' in cheader)  and ('SO' in cheader['HD']) and (cheader['HD']['SO'] != 'queryname'):
     sys.stderr.write("Input BAM has wrong sorting order. Skipping input...\n")
     continue
@@ -175,14 +180,14 @@ for filename in files:
     if options.pipe:
       if len(cheader) == 0:
         cheader['HD'] = {'VN': '1.0'}
-      outfile = pysam.Samfile( "-", fileflags, header = cheader)
+      outfile = pysam.AlignmentFile( "-", fileflags, header = cheader)
       if options.verbose: sys.stderr.write("BAM/SAM output on stdout...\n")
     else:
       outfilename = options.outdir+options.outprefix+".bam"
       if options.verbose: sys.stderr.write("Creating: %s\n"%outfilename)
-      outfile = pysam.Samfile( outfilename, fileflags, header = cheader)
+      outfile = pysam.AlignmentFile( outfilename, fileflags, header = cheader)
 
-  bread = pysam.AlignedRead()
+  bread = pysam.AlignedSegment()
   for read in infile:
     if read.is_paired and bread.qname == "":
       bread = read
@@ -229,6 +234,9 @@ for filename in files:
         if qual1 == "*": qual1 = len(read1)*"0"
         if qual2 == "*": qual2 = len(read2)*"0"
 
+        if options.barcode_length is not None:
+          overlap = min(11, max(1, len(read1) + len(read2) - options.barcode_length - 1))
+          set_options(options.trimCutoff, options.allowMissing, options.mergeoverlap, options.onlyoverlap, overlap-1)
         flag,newseq,newqual = process_PE(read1,qual1,read2,qual2)
 
         if flag != '':
@@ -255,7 +263,7 @@ for filename in files:
             # CHECK WHETHER IT ACTUALLY COULD BE AN INDEL PROBLEM
             segment = False
             if len(read1) <= len(read2):
-              cutpoint = len(read1)/2
+              cutpoint = len(read1)//2
               nread1 = read1[cutpoint:]
               nqual1 = qual1[cutpoint:]
               flag_,newseq_,newqual_ = process_PE(nread1,nqual1,read2,qual2)
@@ -268,7 +276,7 @@ for filename in files:
                 #sys.stderr.write("4a: %s\n    %s\n"%(nread1,revcompl(read2)))
                 if newseq_ != "": segment = True
             else:
-              cutpoint = len(read2)/2
+              cutpoint = len(read2)//2
               nread2 = read2[cutpoint:]
               nqual2 = qual2[cutpoint:]
               flag_,newseq_,newqual_ = process_PE(read1,qual1,nread2,nqual2)
@@ -345,7 +353,7 @@ for filename in files:
             if flag == '': count_nothing += 1
             outfile.write(bread)
             outfile.write(read)
-        bread = pysam.AlignedRead()
+        bread = pysam.AlignedSegment()
       else:
         if options.verbose: 
           sys.stderr.write('Warning: Skipping read from incomplete pair\n')
@@ -377,8 +385,8 @@ for filename in files:
         read.mpos = -1
         read.cigar = None
         read.mapq = 0
-        read.tid = 0
-        read.mrnm = 0
+        read.tid = -1
+        read.mrnm = -1
         new_tags = []
         for tag,value in read.tags:
           if tag != "NM" and tag != "MD": new_tags.append((tag,value))

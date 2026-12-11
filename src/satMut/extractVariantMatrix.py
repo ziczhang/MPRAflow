@@ -1,5 +1,6 @@
-#!/usr/bin/env python
+#!/usr/bin/env python3
 # -*- coding: ASCII -*-
+# Modified in the ziczhang/MPRAflow maintenance fork.
 
 """
 
@@ -32,17 +33,17 @@ parser.add_option("-v","--verbose", dest="verbose", help="Turn on verbose output
 
 if not os.path.exists(options.assignment):
   sys.stderr.write("Error: Assignment file does not exist\n")
-  sys.exit()
+  sys.exit(1)
 
 if len(args) != 1:
   sys.stderr.write("Error: Only one count file allowed as input.\n")
-  sys.exit()
+  sys.exit(1)
 else:
   filename = args[0]
   
 if not os.path.exists(filename):
   sys.stderr.write("Error: Input file does not exist.\n")
-  sys.exit()
+  sys.exit(1)
   
 variants = defaultdict(set)
 allVariants = set()
@@ -50,7 +51,7 @@ poolCounts = {}
 isWT = set()
 
 lPrefix = None
-infile = gzip.open(options.assignment) if options.assignment.endswith(".gz") else open(options.assignment)
+infile = gzip.open(options.assignment, "rt") if options.assignment.endswith(".gz") else open(options.assignment)
 for line in infile:
   if line.startswith('#'): continue
   fields = line.rstrip().split()
@@ -77,6 +78,8 @@ for line in infile:
   tags = fields[0].split(',')
   if len(tags) > 1:
     for tag in tags:
+      if tag in poolCounts and poolCounts[tag] != fields[0]:
+        sys.exit(f"Barcode {tag} belongs to multiple pools")
       poolCounts[tag]=fields[0]
 infile.close()
 
@@ -85,7 +88,7 @@ if options.verbose: sys.stderr.write("Read %d variant to barcode assignments\n"%
 poolCountVal1 = defaultdict(int)
 poolCountVal2 = defaultdict(int)
 
-infile = gzip.open(filename) if filename.endswith(".gz") else open(filename)
+infile = gzip.open(filename, "rt") if filename.endswith(".gz") else open(filename)
 for line in infile:
   if line.startswith('#'): continue
   fields = line.rstrip().split()
@@ -99,7 +102,7 @@ infile.close()
 
 if options.verbose: sys.stderr.write("Read %d variants\n"%(len(allVariants)))
 
-lPrefix+=1
+lPrefix = (lPrefix or 0) + 1
 columnAssignment = {}
 header = "#Barcode\tDNA\tRNA\t"
 for ind,(pos,variant) in enumerate(sorted(allVariants)):
@@ -111,20 +114,20 @@ sys.stdout.write(header+"\n")
 totalVarColumns = len(allVariants)
 del allVariants
 
-infile = gzip.open(filename) if filename.endswith(".gz") else open(filename)
+infile = gzip.open(filename, "rt") if filename.endswith(".gz") else open(filename)
 for line in infile:
   if line.startswith('#'): continue
   fields = line.rstrip().split()
-  if len(fields) > 2 and ((fields[0] in variants) or (fields[0] in isWT)):
-    if fields[0] in poolCounts:
-      pname = poolCounts[fields[0]]
-      selColumns = []
-      for varName in variants[pname]:
-        if varName in columnAssignment: selColumns.append(columnAssignment[varName])
-      sys.stdout.write("%s\t%s\t%s\t%s\n"%(pname,poolCountVal1[pname],poolCountVal1[pname],selColumnsToVector(selColumns,totalVarColumns)))
-    else:
-      selColumns = []
-      for varName in variants[fields[0]]:
-        if varName in columnAssignment: selColumns.append(columnAssignment[varName])
-      sys.stdout.write("%s\t%s\t%s\t%s\n"%(fields[0],fields[1],fields[2],selColumnsToVector(selColumns,totalVarColumns)))
+  if len(fields) < 3: continue
+  barcode = fields[0]
+  if barcode in poolCounts:
+    pname = poolCounts[barcode]
+    if pname not in poolCountVal1: continue
+    dna, rna = poolCountVal1.pop(pname), poolCountVal2.pop(pname)
+  elif barcode in variants or barcode in isWT:
+    pname, dna, rna = fields[:3]
+  else:
+    continue
+  selColumns = [columnAssignment[var] for var in variants[pname] if var in columnAssignment]
+  sys.stdout.write("%s\t%s\t%s\t%s\n" % (pname, dna, rna, selColumnsToVector(selColumns, totalVarColumns)))
 infile.close()

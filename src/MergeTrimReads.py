@@ -1,5 +1,6 @@
-#!/usr/bin/env python
-# -*- coding: ASCII -*-
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+# Modified in the ziczhang/MPRAflow maintenance fork.
 
 """
 
@@ -14,10 +15,10 @@ Merge/Adapter trim reads stored in BAM
 
 import sys, os
 import math
-import random
+from functools import lru_cache
 import string
 
-table = string.maketrans('TGCA','ACGT') # COMPLEMENT DNA
+table = str.maketrans('TGCA','ACGT') # COMPLEMENT DNA
 
 
 #######################################
@@ -112,7 +113,7 @@ def quality_ident(seq1,qual1,seq2,qual2=[],maxcomp=-1):
           ident += 1.0
   else:
     sys.stderr.write("Quality_ident: Call with invalid arguments!\n")
-    print (len(seq1) >= maxcomp),(len(seq2) >= maxcomp),(len(qual1) >= maxcomp),len(seq2) , maxcomp
+    print((len(seq1) >= maxcomp),(len(seq2) >= maxcomp),(len(qual1) >= maxcomp),len(seq2) , maxcomp)
     sys.exit()
     return 0.0
 
@@ -123,12 +124,12 @@ def quality_ident(seq1,qual1,seq2,qual2=[],maxcomp=-1):
 # CONVERTE QUALITY STRING TO LOG SCORES (INTS)
 def convert_quality_logprob(qualstring):
   global offset
-  return map(lambda x:ord(x)-offset,qualstring)
+  return [ord(x)-offset for x in qualstring]
 
 # CONVERTE LOG SCORES TO QUALITY STRING
 def convert_logprob_quality(probs):
   global offset
-  return "".join(map(lambda x:chr(max(33,min(126,x+offset))),probs))
+  return "".join([chr(max(33,min(126,x+offset))) for x in probs])
 
 # CONVERTE LOG SCORES TO PROBABLILITIES FOR IDENTITY CALCULATION
 def convert_logprob_prob(lprobs):
@@ -145,6 +146,8 @@ def revcompl(seq):
   return "".join(seq.translate(table)[::-1])
 
 # WARNING: NUMERIC INSTABLE CALCULATION WITH REAL NUMBERS
+# Step 1: Call a consensus base using the quality of matching or conflicting bases.
+@lru_cache(maxsize=32768)
 def cons_base_prob(base1,base2,prob1,prob2):
   aprob1 = math.log10(1.0-prob1)-math.log10(3.0)
   lprob1 = math.log10(prob1)
@@ -178,9 +181,11 @@ def cons_base_prob(base1,base2,prob1,prob2):
     val = int(round(-10.0*(thelp-total_prob)))
     hqual = 60 if val > 60 else val
     #sys.stderr.write("\t".join([base1,base2,prob1,prob2,lprob1,lprob2,aprob1,aprob2,help,total_prob,hqual])+"\n")
-    if (hqual > call_quality) or ((hqual == call_quality) and (random.random() >=0.5)):
+    if hqual > call_quality:
       call_base = char_call
       call_quality = hqual
+    elif hqual == call_quality:
+      call_base = 'N'
   #sys.stderr.write("\t".join([call_base,call_quality])+"\n")
   return call_base,call_quality
 
@@ -294,6 +299,7 @@ def set_keys(key_text):
   return True
 
 
+# Step 2: Detect the overlap between paired reads and merge them.
 def process_PE(read1,qual1,read2,qual2):
   if len(read1) != len(qual1) or len(read2) != len(qual2): 
     sys.stderr.write("Error: Length of quality score and read strings do not match!\n")
@@ -351,6 +357,11 @@ def process_PE(read1,qual1,read2,qual2):
   rlqual2.reverse()
   mlength = min(lread1,lread2)
   clength = max(lread1,lread2)
+
+  # With adapters disabled, equal-length, perfectly overlapping reads merge at offset zero.
+  if options_mergeoverlap and lread1 > options_min_overlap_seqs and read1 == rread2 and not (set(read1) - set("ACGT")) and not any(a.strip("I") for a in options_adapter_F + options_adapter_S):
+    q = [cons_base_prob(b, b, p, r)[1] for b, p, r in zip(read1, pqual1, rqual2)]
+    return '',read1,convert_logprob_quality(q)
 
   ## CHECK FOR MERGING WITH ADAPTERS ...
   have_merged = False
@@ -411,14 +422,14 @@ def process_PE(read1,qual1,read2,qual2):
     # ABOVE CUTOFF?
     if (max_value1 > cutoff_merge_seqs):
       if options_onlyoverlap:
-        new_lseq = list(read1[max_pos1:mlength])
-        new_lqual = lqual1[max_pos1:mlength]
-        for pos in range(mlength-max_pos1):
+        new_lseq = list(rread2[:lread1-max_pos1])
+        new_lqual = lqual1[max_pos1:]
+        for pos in range(lread1-max_pos1):
           new_lseq[pos],new_lqual[pos] = cons_base_prob(new_lseq[pos],read1[max_pos1+pos],rqual2[pos],pqual1[max_pos1+pos])
       else:
         new_lseq = list(read1[:max_pos1]+rread2)
         new_lqual = lqual1[:max_pos1]+rlqual2
-        for pos in range(max_pos1,mlength):
+        for pos in range(max_pos1,lread1):
           #new_lseq[pos],new_lqual[pos] = cons_base_prob(new_lseq[pos],read1[pos],rqual2[pos],pqual1[pos])
           new_lseq[pos],new_lqual[pos] = cons_base_prob(new_lseq[pos],read1[pos],rqual2[pos-max_pos1],pqual1[pos])
       return '',"".join(new_lseq),convert_logprob_quality(new_lqual)
@@ -551,18 +562,18 @@ if __name__ == '__main__':
   set_adapter_sequences(",".join(options_adapter_F),",".join(options_adapter_S),options_adapter_chimera,maxadapter_comp)
   set_options(options_trimCutoff,options_allowMissing,True,False)
   set_keys(',')
-  print "Read cosensus",consensus_reads('ACGTACGTACGT','000000000000','ACGTACGTCCGT','000000000000')
-  print "SR",process_SR('ACGTACGTACGT','000000000000')
-  print "PE fail",process_PE('ACGTACGTACGT','000000000000','TGCATGCATGCA','000000000000')
-  print "PE no adapter",process_PE('ACGTACGTACGT','000000000000','ACGTACGTACGT','000000000000')
-  print "PE adapter",process_PE('ATAAACATATGGCAAACATGGTTCTAGATCGGAAGAGCACACGT','00000000000000000000000000000000000000000000','AGAACCATGTTTGCCATATGTTTATAGATCGGAAGAGCGTCGTG','00000000000000000000000000000000000000000000')
-  print "PE overlap consensus", process_PE('ATAAACATATGGCAAACATGGTTCTAAAAGAAAGAAAGAAAGAAAGAAAGAAAGAAAGAAAGAAAGAAATCACTAACACATTCATTTTCCAGACACCCTTCACACTACCGTCGGATCGTGCGTGTACCTCTGAATCTCGTATGCCGTCTTCT',  '55???BBBDDDDDDDDFFFFF>EEHBF?EFFFFG@FHHHHHHHHHHHH@GHHHHHHHHHHHHHHF?FFHEGDG=EHG?FFGCFGBGHHHFGCFCFHHHHHBD.?C--@=<+<CECE=;46=@@+=,=,5=5,AB,,55A;*5,C=:;18?##',  'TCTGGAAAATGAATGTGTTAGTGATTTCTTTCTTTCTTTCTTTCTTTCTTTCTTTCTTTCTTTCTTTTAGAACCATGTTTGCCATATGTTTATCTTCAGCTTCCCGATTACGGATCTCGTATGTGTAGATCTCGGTGGTCGCCG',  '+?BDDDDDFFFCCBFEFHFFF>EF@GGHHHHFHFHHHFFHHHHHHFFHHHHHGHHHHHHHHHHHHHHH-A-CFF,C//AECFD?EEFDFGH/CAFHF/ACFHDFFEEEHDH<DDD)7?;?+@7@-7,66B?D?,+@@@######')
-  print "Overlap read consensus", overlap_reads('ATAAACATATGGCAAACATGGTTCTAAAAGAAAGAAAGAAAGAAAGAAAGAAAGAAAGAAAGAAAGAAATCACTAACACATTCATTTTCCAGACACCCTTCACACTACCGTCGGATCGTGCGTGTACCTCTGAATCTCGTATGCCGTCTTCT',  '55???BBBDDDDDDDDFFFFF>EEHBF?EFFFFG@FHHHHHHHHHHHH@GHHHHHHHHHHHHHHF?FFHEGDG=EHG?FFGCFGBGHHHFGCFCFHHHHHBD.?C--@=<+<CECE=;46=@@+=,=,5=5,AB,,55A;*5,C=:;18?##',  'TCTGGAAAATGAATGTGTTAGTGATTTCTTTCTTTCTTTCTTTCTTTCTTTCTTTCTTTCTTTCTTTTAGAACCATGTTTGCCATATGTTTATCTTCAGCTTCCCGATTACGGATCTCGTATGTGTAGATCTCGGTGGTCGCCG',  '+?BDDDDDFFFCCBFEFHFFF>EF@GGHHHHFHFHHHFFHHHHHHFFHHHHHGHHHHHHHHHHHHHHH-A-CFF,C//AECFD?EEFDFGH/CAFHF/ACFHDFFEEEHDH<DDD)7?;?+@7@-7,66B?D?,+@@@######')
-  print
+  print("Read cosensus",consensus_reads('ACGTACGTACGT','000000000000','ACGTACGTCCGT','000000000000'))
+  print("SR",process_SR('ACGTACGTACGT','000000000000'))
+  print("PE fail",process_PE('ACGTACGTACGT','000000000000','TGCATGCATGCA','000000000000'))
+  print("PE no adapter",process_PE('ACGTACGTACGT','000000000000','ACGTACGTACGT','000000000000'))
+  print("PE adapter",process_PE('ATAAACATATGGCAAACATGGTTCTAGATCGGAAGAGCACACGT','00000000000000000000000000000000000000000000','AGAACCATGTTTGCCATATGTTTATAGATCGGAAGAGCGTCGTG','00000000000000000000000000000000000000000000'))
+  print("PE overlap consensus", process_PE('ATAAACATATGGCAAACATGGTTCTAAAAGAAAGAAAGAAAGAAAGAAAGAAAGAAAGAAAGAAAGAAATCACTAACACATTCATTTTCCAGACACCCTTCACACTACCGTCGGATCGTGCGTGTACCTCTGAATCTCGTATGCCGTCTTCT',  '55???BBBDDDDDDDDFFFFF>EEHBF?EFFFFG@FHHHHHHHHHHHH@GHHHHHHHHHHHHHHF?FFHEGDG=EHG?FFGCFGBGHHHFGCFCFHHHHHBD.?C--@=<+<CECE=;46=@@+=,=,5=5,AB,,55A;*5,C=:;18?##',  'TCTGGAAAATGAATGTGTTAGTGATTTCTTTCTTTCTTTCTTTCTTTCTTTCTTTCTTTCTTTCTTTTAGAACCATGTTTGCCATATGTTTATCTTCAGCTTCCCGATTACGGATCTCGTATGTGTAGATCTCGGTGGTCGCCG',  '+?BDDDDDFFFCCBFEFHFFF>EF@GGHHHHFHFHHHFFHHHHHHFFHHHHHGHHHHHHHHHHHHHHH-A-CFF,C//AECFD?EEFDFGH/CAFHF/ACFHDFFEEEHDH<DDD)7?;?+@7@-7,66B?D?,+@@@######'))
+  print("Overlap read consensus", overlap_reads('ATAAACATATGGCAAACATGGTTCTAAAAGAAAGAAAGAAAGAAAGAAAGAAAGAAAGAAAGAAAGAAATCACTAACACATTCATTTTCCAGACACCCTTCACACTACCGTCGGATCGTGCGTGTACCTCTGAATCTCGTATGCCGTCTTCT',  '55???BBBDDDDDDDDFFFFF>EEHBF?EFFFFG@FHHHHHHHHHHHH@GHHHHHHHHHHHHHHF?FFHEGDG=EHG?FFGCFGBGHHHFGCFCFHHHHHBD.?C--@=<+<CECE=;46=@@+=,=,5=5,AB,,55A;*5,C=:;18?##',  'TCTGGAAAATGAATGTGTTAGTGATTTCTTTCTTTCTTTCTTTCTTTCTTTCTTTCTTTCTTTCTTTTAGAACCATGTTTGCCATATGTTTATCTTCAGCTTCCCGATTACGGATCTCGTATGTGTAGATCTCGGTGGTCGCCG',  '+?BDDDDDFFFCCBFEFHFFF>EF@GGHHHHFHFHHHFFHHHHHHFFHHHHHGHHHHHHHHHHHHHHH-A-CFF,C//AECFD?EEFDFGH/CAFHF/ACFHDFFEEEHDH<DDD)7?;?+@7@-7,66B?D?,+@@@######'))
+  print()
   set_adapter_sequences("ATTGCGTGAACCGAAGCTCATCAAGATCTG","GTTGATCCGGTCCTAGGCAGTGAAGATCTC","",maxadapter_comp)
-  print 
-  print process_SR("TTTACGGCTCATTGCGTGAACCGAAGCTCATCAAGATCTGGCCTCGGCGGCCAAGCTTAGTCGCCTATACGGTGATGGGTGCATNNTTCATNNNNATNNNCTCCCCGTTTAATCCCATATCTCGTATGCCGTCTTCTGCTTGAAAAAAAA","=======++5<5@9@@>CCEEE>CCCCCEEFFGFFFFFFDFFEFEEEECCDDCE+ACEDD5CEDEEECDE@D=9E+CDD@;@DE##113D9####00###21*28@@2<E?E=E=EEE</;(6?EEE<E<<E;6<EE#############")
+  print()
+  print(process_SR("TTTACGGCTCATTGCGTGAACCGAAGCTCATCAAGATCTGGCCTCGGCGGCCAAGCTTAGTCGCCTATACGGTGATGGGTGCATNNTTCATNNNNATNNNCTCCCCGTTTAATCCCATATCTCGTATGCCGTCTTCTGCTTGAAAAAAAA","=======++5<5@9@@>CCEEE>CCCCCEEFFGFFFFFFDFFEFEEEECCDDCE+ACEDD5CEDEEECDE@D=9E+CDD@;@DE##113D9####00###21*28@@2<E?E=E=EEE</;(6?EEE<E<<E;6<EE#############"))
   set_adapter_sequences("GTTGATCCGGTCCTAGGCAGTGAAGATCTC","ATTGCGTGAACCGAAGCTCATCAAGATCTG","",maxadapter_comp)
-  print process_SR("AGCCGTAAAAGTTGATCCGGTCCTAGGCAGTGTAGATCTCGGTGGTCGCCGTATCATTAAAAAAAAAAAAAACAAGGAAAATAAAAAAAAAAACCCAGCCAACTAACAAAAAACAAACAAAACAAAAACGAAACCAAAACCAAAAAATAC","????????BDB<9<BBFFBCCC7ECCACEECFGFCDBCBFFFEEDC?>7C7>EEFGH=CDEGGHHHDE##################################################################################")
-  print 
-  print process_PE("TTTACGGCTCATTGCGTGAACCGAAGCTCATCAAGATCTGGCCTCGGCGGCCAAGCTTAGTCGCCTATACGGTGATGGGTGCATNNTTCATNNNNATNNNCTCCCCGTTTAATCCCATATCTCGTATGCCGTCTTCTGCTTGAAAAAAAA","=======++5<5@9@@>CCEEE>CCCCCEEFFGFFFFFFDFFEFEEEECCDDCE+ACEDD5CEDEEECDE@D=9E+CDD@;@DE##113D9####00###21*28@@2<E?E=E=EEE</;(6?EEE<E<<E;6<EE#############","AGCCGTAAAAGTTGATCCGGTCCTAGGCAGTGTAGATCTCGGTGGTCGCCGTATCATTAAAAAAAAAAAAAACAAGGAAAATAAAAAAAAAAACCCAGCCAACTAACAAAAAACAAACAAAACAAAAACGAAACCAAAACCAAAAAATAC","????????BDB<9<BBFFBCCC7ECCACEECFGFCDBCBFFFEEDC?>7C7>EEFGH=CDEGGHHHDE##################################################################################")
+  print(process_SR("AGCCGTAAAAGTTGATCCGGTCCTAGGCAGTGTAGATCTCGGTGGTCGCCGTATCATTAAAAAAAAAAAAAACAAGGAAAATAAAAAAAAAAACCCAGCCAACTAACAAAAAACAAACAAAACAAAAACGAAACCAAAACCAAAAAATAC","????????BDB<9<BBFFBCCC7ECCACEECFGFCDBCBFFFEEDC?>7C7>EEFGH=CDEGGHHHDE##################################################################################"))
+  print()
+  print(process_PE("TTTACGGCTCATTGCGTGAACCGAAGCTCATCAAGATCTGGCCTCGGCGGCCAAGCTTAGTCGCCTATACGGTGATGGGTGCATNNTTCATNNNNATNNNCTCCCCGTTTAATCCCATATCTCGTATGCCGTCTTCTGCTTGAAAAAAAA","=======++5<5@9@@>CCEEE>CCCCCEEFFGFFFFFFDFFEFEEEECCDDCE+ACEDD5CEDEEECDE@D=9E+CDD@;@DE##113D9####00###21*28@@2<E?E=E=EEE</;(6?EEE<E<<E;6<EE#############","AGCCGTAAAAGTTGATCCGGTCCTAGGCAGTGTAGATCTCGGTGGTCGCCGTATCATTAAAAAAAAAAAAAACAAGGAAAATAAAAAAAAAAACCCAGCCAACTAACAAAAAACAAACAAAACAAAAACGAAACCAAAACCAAAAAATAC","????????BDB<9<BBFFBCCC7ECCACEECFGFCDBCBFFFEEDC?>7C7>EEFGH=CDEGGHHHDE##################################################################################"))

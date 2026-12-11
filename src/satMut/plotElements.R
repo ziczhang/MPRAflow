@@ -45,8 +45,8 @@ getPlot <- function(data,name) {
   colours <- defaultColours
 
   refs <- data$Ref %>% unique()
-  aesRefsValues <- c(if_else("A" %in% refs,15,c()),if_else("C" %in% refs,16,c()),if_else("G" %in% refs,17,c()),if_else("T" %in% refs,18,c()))
-  aesRefsShape <- c(if_else("A" %in% refs,0,c()),if_else("C" %in% refs,1,c()),if_else("G" %in% refs,2,c()),if_else("T" %in% refs,5,c()))
+  aesRefsValues <- c(A=15, C=16, G=17, T=18)[sort(refs)]
+  aesRefsShape <- c(A=0, C=1, G=2, T=5)[sort(refs)]
   aesRefsValues <- aesRefsValues[!is.na(aesRefsValues)]
   aesRefsShape <- aesRefsShape[!is.na(aesRefsShape)]
 

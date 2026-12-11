@@ -1,5 +1,6 @@
-#!/usr/bin/env python
+#!/usr/bin/env python3
 # -*- coding: ASCII -*-
+# Modified in the ziczhang/MPRAflow maintenance fork.
 
 """
 
@@ -85,7 +86,7 @@ barcodes = set()
 subfolders = set()
 if options.verbose:
   sys.stderr.write("Reading assignment...\n")
-if options.assignment.endswith(".gz"): infile = gzip.open(options.assignment)
+if options.assignment.endswith(".gz"): infile = gzip.open(options.assignment, "rt")
 else: infile = open(options.assignment)
 for line in infile:
   if line.startswith("#"): continue
@@ -117,7 +118,7 @@ while hitLimit:
   for filename in args:
     if os.path.exists(filename):
       if options.verbose: sys.stderr.write("Reading BAM file: %s ...\n"%(filename))
-      infile = pysam.Samfile(filename, "rb")
+      infile = pysam.AlignmentFile(filename, "rb")
       for read in infile:
         if read.is_secondary: continue
         
@@ -141,7 +142,7 @@ while hitLimit:
                 if tag in barcodesAnalyzed: continue
                 if len(outfiles) < options.maxOpenFiles:
                   if options.verbose: sys.stderr.write("Generating output BAM file: %s/%s/%s.bam\n"%(options.outfolder,tag[:4],tag))
-                  outfiles[tag] = pysam.Samfile("%s/%s/%s.bam"%(options.outfolder,tag[:4],tag), "wb", template=infile)
+                  outfiles[tag] = pysam.AlignmentFile("%s/%s/%s.bam"%(options.outfolder,tag[:4],tag), "wb", template=infile)
                   outfiles[tag].write(read)
                   barcodesAnalyzed.add(tag)
                 else:
@@ -167,7 +168,7 @@ while hitLimit:
                 if tag in barcodesAnalyzed: continue
                 if len(outfiles) < options.maxOpenFiles:
                   if options.verbose: sys.stderr.write("Generating output BAM file: %s/%s/%s.bam\n"%(options.outfolder,tag[:4],tag))
-                  outfiles[tag] = pysam.Samfile("%s/%s/%s.bam"%(options.outfolder,tag[:4],tag), "wb", template=infile)
+                  outfiles[tag] = pysam.AlignmentFile("%s/%s/%s.bam"%(options.outfolder,tag[:4],tag), "wb", template=infile)
                   outfiles[tag].write(read)
                   barcodesAnalyzed.add(tag)
                 else:
@@ -177,6 +178,6 @@ while hitLimit:
                 outfiles[tag].write(read)
       infile.close()
 
-  for key,value in outfiles.iteritems():
+  for key,value in outfiles.items():
     value.close()
   

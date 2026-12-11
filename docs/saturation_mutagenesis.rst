@@ -31,6 +31,7 @@ Experiment file list the condition(s), replicate(s) and corresponding count file
 
 .. code-block:: text
 
+    Condition,Replicate,COUNTS
     TERT-GBM,1,TERT-GBM_1_counts.tsv.gz
     TERT-GBM,2,TERT-GBM_2_counts.tsv.gz
     TERT-GBM,3,TERT-GBM_3_counts.tsv.gz
@@ -58,7 +59,7 @@ Example file:
 
 
 
-SaturationMutagenesis.nf
+saturationMutagenesis.nf
 ============================
 
 Options
@@ -76,8 +77,8 @@ With :code:`--help` or :code:`--h` you can see the help message.
 **Optional:**
 
   --outdir                      The output directory where the results will be saved (default outs).
-  --thresh                      Minimum number of observed barcodes to retain variant (default 10).
-  --pvalue                      pValue cutoff for significant different variant effects. For variant effect plots only (default 1e-5).
+  --thresh                      Minimum observed barcodes per variant for plotting (inclusive, default 10).
+  --pvalue                      Color variants by whether their p-value falls below this cutoff in the position effect plots (default 1e-5).
 
 
 Processes
@@ -92,21 +93,21 @@ calc_assign_variantMatrixWith1bpDel
 fitModel
   Fit the matrix (variantMatrix and variantMatrixWith1bpDel) using a generalized linear model (for each condition and replicate).
 summarizeVariantMatrix
-  .. todo:: describe summarizeVariantMatrix
+  Summarizes barcode support, DNA counts and RNA counts for each variant within a replicate.
 statsWithCoefficient
   Output of the log2 variant effects from the linear model combined with number of barcodes (for each condition and replicate).
 plotCorrelation
-  Plots the correlation between replicates of one condition.
+  Plots the Pearson correlation of finite variant effects that meet the inclusive barcode cutoff in both replicates. Two varying pairs suffice for a descriptive correlation. The plot reports an undefined correlation for fewer than two pairs or a constant coefficient series.
 plotStatsWithCoefficient
-  Plots the variant effect plot of the target region using all variants larger than the threshold and the significnace level set by :code:`--p-value` (for each condition and replicate).
+  Plots per-replicate variant effects by position. The barcode cutoff controls which variants appear and :code:`--pvalue` controls their significance coloring.
 fitModelCombined
-  Fit the matrix (variantMatrix and variantMatrixWith1bpDel) using a generalized linear model (for each condition the combined model).
+  Fits log2 RNA counts with a shared intercept, a log2 DNA slope for each replicate and a shared effect for each variant column present in every replicate's matrix. The headerless coefficient table gives the estimate, standard error, t statistic and two-sided p-value for each estimable term. This applies to either variant matrix and any positive number of replicates.
 combinedStats
-  .. todo:: describe combinedStats
+  Sums barcode, DNA and RNA statistics across replicates for variants observed in all replicates of the condition.
 statsWithCoefficientCombined
   Output of the log2 variant effects from the linear model combined with number of barcodes (for each condition the combined model).
 plotStatsWithCoefficientCombined
-  Plots the variant effect plot of the target region using all variants larger than the threshold and the significnace level set by :code:`--p-value` (for each condition the combined model).
+  Plots combined variant effects by position. The barcode cutoff controls which variants appear and :code:`--pvalue` controls their significance coloring.
 
 
 Output

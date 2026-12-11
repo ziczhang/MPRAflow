@@ -1,5 +1,6 @@
-#!/usr/bin/env python
+#!/usr/bin/env python3
 # -*- coding: ASCII -*-
+# Modified in the ziczhang/MPRAflow maintenance fork.
 
 """
 
@@ -72,7 +73,7 @@ if options.switch: tagName = "XJ"
 
 for filename in args:
   if os.path.exists(filename):
-    infile = pysam.Samfile(filename, "rb")
+    infile = pysam.AlignmentFile(filename, "rb")
     for read in infile:
       if read.is_secondary: continue
       

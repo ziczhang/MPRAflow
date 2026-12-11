@@ -1,4 +1,5 @@
-#!/usr/bin/env python
+#!/usr/bin/env python3
+# Modified in the ziczhang/MPRAflow maintenance fork.
 
 """
 
@@ -19,7 +20,7 @@ chrom,start,end = None,None,None
 if len(options.region) != 0:
   try:
     chrom,region = options.region.split(":")
-    start,end = map(int,region.split("-"))
+    start,end = list(map(int,region.split("-")))
   except:
     sys.stderr.write("Parsing region (%s) failed\n"%(options.region))
     chrom,start,end = None,None,None
@@ -33,17 +34,17 @@ for line in sys.stdin:
   else:
     fields = line.rstrip().split("\t")
     if chrom != None and (fields[0] != chrom or (int(fields[1]) < start) or (int(fields[1]) > end)): continue
-    call = dict(zip(fields[8].split(":"),fields[-1].split(":")))
-    info = dict(map(lambda x: (x,True) if len(x.split("=")) != 2 else tuple(x.split("=")),fields[7].split(";")))
+    call = dict(list(zip(fields[8].split(":"),fields[-1].split(":"))))
+    info = dict([(x,True) if len(x.split("=")) != 2 else tuple(x.split("=")) for x in fields[7].split(";")])
     if ('GT' in call) and call['GT'] != "0/0" and call['GT'] != "0|0":
       if "DP4" in info:
-        counts = map(lambda x:int(x),info["DP4"].split(","))
+        counts = [int(x) for x in info["DP4"].split(",")]
         if (counts[0]+counts[1]) < (counts[2]+counts[3]):
-          print "%s:%s:%s>%s"%(fields[0],fields[1],fields[3],fields[4].split(",")[0])
+          print("%s:%s:%s>%s"%(fields[0],fields[1],fields[3],fields[4].split(",")[0]))
       else:
         if ('GQ' in call):
           if int(call['GQ']) >= 30:
-            allele = fields[4].split(",")[int(filter(lambda x: x!="0",call['GT'].replace("|","/").split("/"))[0])-1]
-            print "%s:%s:%s>%s"%(fields[0],fields[1],fields[3],allele)
+            allele = fields[4].split(",")[int([x for x in call['GT'].replace("|","/").split("/") if x!="0"][0])-1]
+            print("%s:%s:%s>%s"%(fields[0],fields[1],fields[3],allele))
         else:
-          print "%s:%s:%s>%s"%(fields[0],fields[1],fields[3],fields[4].split(",")[0])
+          print("%s:%s:%s>%s"%(fields[0],fields[1],fields[3],fields[4].split(",")[0]))

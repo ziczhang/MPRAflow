@@ -1,4 +1,4 @@
-#!/usr/bin/env python
+#!/usr/bin/env python3
 # -*- coding: ASCII -*-
 
 """
@@ -18,7 +18,7 @@ requested seperate in multiple BAM files. Separates reads for Paired End runs.
 import sys
 import os
 import string
-table = string.maketrans('.','N')
+table = str.maketrans('.','N')
 
 import pysam
 from collections import defaultdict
@@ -39,7 +39,7 @@ INF_QUALITY = 200
 def get_min_qual(qualstring,qualN):
   cmin = INF_QUALITY
   allowZero = 1
-  for pos,i in enumerate(map(lambda x:ord(x)-33,qualstring)):
+  for pos,i in enumerate([ord(x)-33 for x in qualstring]):
     if (len(qualN) > pos) and qualN[pos] == "N": continue
     if allowZero > 0 and i == 0: allowZero -= 1
     elif i < cmin: cmin = i
@@ -130,13 +130,13 @@ def extreme_read_index_file(filename,flength1=None,flength2=None):
 
   names = {}
   to_fix = {}
-  for samplename,(cindex1,cindex2) in pairs.iteritems():
+  for samplename,(cindex1,cindex2) in pairs.items():
     if index_ones[cindex1] == 1: names[cindex1] = (samplename,None)
     else:
       if cindex1 in to_fix: to_fix[cindex1].append([samplename,cindex2])
       else: to_fix[cindex1]= [[samplename,cindex2]]
 
-  for cindex1,sample_indexes in to_fix.iteritems():
+  for cindex1,sample_indexes in to_fix.items():
     masked_indexes = list(sample_indexes)
     for ind in range(len(sample_indexes[0][1])):
       dbases = set()
@@ -305,7 +305,7 @@ def read_sequence_file(infile,sec_read_start=None):
   if options.nextera and ireadlength2 != None:
     for seqid, seq, qual in read_fastq(infile):
       seq = seq.translate(table)
-      if qual != None and options.qualityoffset != 33: qual = "".join(map(lambda x:chr(ord(x)-options.qualityoffset+33),qual))
+      if qual != None and options.qualityoffset != 33: qual = "".join([chr(ord(x)-options.qualityoffset+33) for x in qual])
       if sec_read_start == None: 
         if qual != None:
           yield seqid,seq[-(ireadlength1+ireadlength2):-ireadlength2],qual[-(ireadlength1+ireadlength2):-ireadlength2],seq[-ireadlength2:],qual[-ireadlength2:],seq[:-(ireadlength1+ireadlength2)],qual[:-(ireadlength1+ireadlength2)],None,None
@@ -320,7 +320,7 @@ def read_sequence_file(infile,sec_read_start=None):
   else:
     for seqid, seq, qual in read_fastq(infile):
       seq = seq.translate(table)
-      if qual != None and options.qualityoffset != 33: qual = "".join(map(lambda x:chr(ord(x)-options.qualityoffset+33),qual))
+      if qual != None and options.qualityoffset != 33: qual = "".join([chr(ord(x)-options.qualityoffset+33) for x in qual])
       if sec_read_start == None:
         if qual != None:
           yield seqid,seq[-ireadlength1:],qual[-ireadlength1:],None,None,seq[:-ireadlength1],qual[:-ireadlength1],None,None
@@ -331,9 +331,6 @@ def read_sequence_file(infile,sec_read_start=None):
           yield seqid,seq[(sec_read_start-ireadlength1):sec_read_start],qual[(sec_read_start-ireadlength1):sec_read_start],seq[ireadl2:],qual[ireadl2:],seq[:(sec_read_start-ireadlength1)],qual[:(sec_read_start-ireadlength1)],seq[sec_read_start:ireadl2],qual[sec_read_start:ireadl2]
         else:
           yield seqid,seq[(sec_read_start-ireadlength1):sec_read_start],None,seq[ireadl2:],None,seq[:(sec_read_start-ireadlength1)],None,seq[sec_read_start:ireadl2],None
-
-  raise StopIteration
-
 
 parser = OptionParser("%prog [options] seq_files")
 parser.add_option("-p","--PIPE",dest="pipe",help="Read from and write to PIPE",default=False,action="store_true")
@@ -443,7 +440,7 @@ fileflags = 'wb'
 if options.SAM: fileflags = 'w'
 SAMheader = { 'HD': {'VN': '1.4','SO':'queryname'}, 'SQ': [{'LN': 0, 'SN': '*'}] }
 rgs=[]
-for v in names.values():
+for v in list(names.values()):
     rgs.append({'ID': v, "PL":"Illumina", "LB": v, "SM": v })
 SAMheader['RG'] = rgs    
 
@@ -454,57 +451,57 @@ if not options.extreme:
   if options.pipe:
     if options.verbose: sys.stderr.write("BAM/SAM output on stdout...\n")
     if len(names) > 0:
-      ostream = pysam.Samfile( "-", fileflags, header = SAMheader)
-      for tag,name in names.iteritems():
+      ostream = pysam.AlignmentFile( "-", fileflags, header = SAMheader)
+      for tag,name in names.items():
         outfiles[tag] = [ostream,0,None]
     else:
-      outfiles[None] = [pysam.Samfile( "-", fileflags, header = SAMheader),0,None]
+      outfiles[None] = [pysam.AlignmentFile( "-", fileflags, header = SAMheader),0,None]
   else:
     if options.separate_files and len(names) > 0:
-      for tag,name in names.iteritems():
+      for tag,name in names.items():
         outfilename = options.outdir+options.outprefix+"_%s"%name+".bam"
         if options.verbose: sys.stderr.write("Creating: %s\n"%outfilename)
-        outfiles[tag] = [pysam.Samfile( outfilename , fileflags, header = SAMheader),0,outfilename]
+        outfiles[tag] = [pysam.AlignmentFile( outfilename , fileflags, header = SAMheader),0,outfilename]
     elif len(names) > 0:
       outfilename = options.outdir+options.outprefix+".bam"
       if options.verbose: sys.stderr.write("Creating: %s\n"%outfilename)
-      ostream = pysam.Samfile( outfilename , fileflags, header = SAMheader)
-      for tag,name in names.iteritems():
+      ostream = pysam.AlignmentFile( outfilename , fileflags, header = SAMheader)
+      for tag,name in names.items():
         outfiles[tag] = [ostream,0,None]
     else:
       outfilename = options.outdir+options.outprefix+".bam"
       if options.verbose: sys.stderr.write("Creating: %s\n"%outfilename)
-      outfiles[None] = [pysam.Samfile( outfilename , fileflags, header = SAMheader),0,None]
+      outfiles[None] = [pysam.AlignmentFile( outfilename , fileflags, header = SAMheader),0,None]
 else:
   if options.pipe:
     if options.verbose: sys.stderr.write("BAM/SAM output on stdout...\n")
     if len(names) > 0:
-      ostream = pysam.Samfile( "-", fileflags, header = SAMheader)
-      for tag,name in names.iteritems():
+      ostream = pysam.AlignmentFile( "-", fileflags, header = SAMheader)
+      for tag,name in names.items():
         if name[0] != None:
           outfiles[name[0]] = [ostream,0,None]
         else:
           for aname,pattern in name[1]:
             outfiles[aname] = [ostream,0,None]
     else:
-      outfiles["unknown"] = [pysam.Samfile( "-", fileflags, header = SAMheader),0,None]
+      outfiles["unknown"] = [pysam.AlignmentFile( "-", fileflags, header = SAMheader),0,None]
   else:
     if options.separate_files and len(names) > 0:
-      for tag,name in names.iteritems():
+      for tag,name in names.items():
         if name[0] != None:
           outfilename = options.outdir+options.outprefix+"_%s"%name[0]+".bam"
           if options.verbose: sys.stderr.write("Creating: %s\n"%outfilename)
-          outfiles[name[0]] = [pysam.Samfile( outfilename , fileflags, header = SAMheader),0,outfilename]
+          outfiles[name[0]] = [pysam.AlignmentFile( outfilename , fileflags, header = SAMheader),0,outfilename]
         else:
           for aname,pattern in name[1]:
             outfilename = options.outdir+options.outprefix+"_%s"%aname+".bam"
             if options.verbose: sys.stderr.write("Creating: %s\n"%outfilename)
-            outfiles[aname] = [pysam.Samfile( outfilename , fileflags, header = SAMheader),0,outfilename]
+            outfiles[aname] = [pysam.AlignmentFile( outfilename , fileflags, header = SAMheader),0,outfilename]
     elif len(names) > 0:
       outfilename = options.outdir+options.outprefix+".bam"
       if options.verbose: sys.stderr.write("Creating: %s\n"%outfilename)
-      ostream = pysam.Samfile( outfilename , fileflags, header = SAMheader)
-      for tag,name in names.iteritems():
+      ostream = pysam.AlignmentFile( outfilename , fileflags, header = SAMheader)
+      for tag,name in names.items():
         if name[0] != None:
           outfiles[name[0]] = [ostream,0,None]
         else:
@@ -513,7 +510,7 @@ else:
     else:
       outfilename = options.outdir+options.outprefix+".bam"
       if options.verbose: sys.stderr.write("Creating: %s\n"%outfilename)
-      outfiles["unknown"] = [pysam.Samfile( outfilename , fileflags, header = SAMheader),0,None]
+      outfiles["unknown"] = [pysam.AlignmentFile( outfilename , fileflags, header = SAMheader),0,None]
 
 
 files = args
@@ -593,7 +590,7 @@ for filename in files:
         tags.append(("XJ",oindseq2))
         tags.append(("YJ",oindqual2))
     if is_qcfail: tags.append(("ZQ","I"))
-    forward = pysam.AlignedRead()
+    forward = pysam.AlignedSegment()
     forward.qname = seqid
     forward.seq = r1
     if q1 != None: forward.qual = q1
@@ -606,7 +603,7 @@ for filename in files:
     if r2 != None:
       forward.is_read1 = True
       forward.is_paired = True
-      reverse = pysam.AlignedRead()
+      reverse = pysam.AlignedSegment()
       reverse.qname = seqid
       reverse.is_read2 = True
       reverse.is_paired = True
@@ -640,7 +637,7 @@ for filename in files:
   summary = []
   closed = False
   if options.verbose and len(outfiles) > 1: sys.stderr.write("Cleaning up not needed output files...")
-  for tag,value in outfiles.iteritems():
+  for tag,value in outfiles.items():
     if value[2] != None and not closed: 
       value[0].close()
       close = True
@@ -648,7 +645,7 @@ for filename in files:
       try:
         if options.verbose: sys.stderr.write("Removing: %s\n"%(value[2]))
         os.remove(value[2])
-      except: sys.stderr.write("Error: Removing output files %s %s\n"(value[2]))
+      except: sys.stderr.write("Error: Removing output file %s\n"%(value[2]))
       if not options.extreme and options.summary and tag in names: summary.append("  Observed %10d clusters for %s (%s)\n"%(value[1],str(names[tag]),str(tag)))
       elif options.extreme and options.summary: summary.append("  Observed %10d clusters for %s\n"%(value[1],str(tag)))
     elif options.summary:

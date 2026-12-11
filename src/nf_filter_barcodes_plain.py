@@ -25,14 +25,14 @@ print(count_table)
 def covered_no_perm(min_threshold, mydict):
     out_dict={}
     ##get rid of BCs that show up less than 3x
-    for k,v in mydict.items():
+    for k,v in list(mydict.items()):
         bc_counts=(Counter(v))
         filtered=({x : bc_counts[x] for x in bc_counts if bc_counts[x] >= int(min_threshold) and bc_counts[x]<= int(50)})
         new_BCs=(list(filtered.keys()))
         mydict[k]=new_BCs
 
     #get rid of BCs that are premiscuous 
-    all_bcs=(mydict.values())
+    all_bcs=(list(mydict.values()))
     flat_BC = [item for sublist in all_bcs for item in sublist]
     counts=Counter(flat_BC)
     permis=({x : counts[x] for x in counts if counts[x] > 1})
@@ -40,7 +40,7 @@ def covered_no_perm(min_threshold, mydict):
     print(dups)
 
     ##remove duplicates and get rid of poly A/G/T/C (7 in a row maybe change to more)
-    for k,v in mydict.items():
+    for k,v in list(mydict.items()):
         new_v=[]
         for i in v:
             if i not in dups:
@@ -83,7 +83,7 @@ def create_lib_plots(c_obj, plot_name, sum_name,lab_opt="FALSE"):
         fig=p.get_figure()
         fig.savefig(plot_name)
 
-    print(df.describe)
+    print((df.describe))
     #summary=pd.DataFrame(df.describe)
     #summary.to_csv(sum_name, index=False,)
     df.describe().to_csv(sum_name)
@@ -91,14 +91,13 @@ def create_lib_plots(c_obj, plot_name, sum_name,lab_opt="FALSE"):
 #plot original data
 create_lib_plots(pd.read_feather(count_table),pref+"_original_counts.png","original_count_summary.txt","TRUE")
 #filter and plot new data
-dic=pickle.load(open(enh_bc,'rb'))
+dic=pickle.load(open(enh_bc,'rb'), encoding='latin1')
 filtered_dict=covered_no_perm(cov_thresh, dic)
 
 #new counts
 filtered_counts=(pd.Series(filtered_dict, name = 'n_barcodes').str.len().rename_axis('coord').reset_index())
 create_lib_plots(filtered_counts, pref+"_filtered_counts.png","filtered_count_summary.txt","FALSE")
 pickle.dump(filtered_dict,open(pref+"_filtered_coords_to_barcodes.p","wb"))
-
 
 
 

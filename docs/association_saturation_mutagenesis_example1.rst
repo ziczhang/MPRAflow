@@ -19,7 +19,7 @@ This example depends on the following data and software:
 Installation of MPRAflow
 ----------------------------------------
 
-Please install conda, the MPRAflow environment and clone the actual MPRAflow master branch. You will find more help under :ref:`Installation`.
+Set up the MPRAflow environment from the repository as described under :ref:`Installation`.
 
 Reference file
 --------------
@@ -85,8 +85,7 @@ Now we have everything at hand to run the association saturation mutagenesis MPR
 .. code-block:: bash
 
     cd <path/to/MPRAflow>/MPRAflow
-    conda activate MPRAflow
-    nextflow run -resume -w <abolute/path>/satMut_assoc/work association_saturationMutagenesis.nf  --fastq-insert <abolute/path>/satMut_assoc/data/SRR8646911_1.fastq.gz --fastq-insertPE <abolute/path>/satMut_assoc/data/SRR8646911_2.fastq.gz --fastq-bc <abolute/path>/satMut_assoc/data/SRR8646911_3.fastq.gz  --design <abolute/path>/satMut_assoc/data/TERT.fa --name TERT --outdir <abolute/path>/satMut_assoc/output --split 200000 --bc-length 20
+    conda run -n MPRAflow nextflow run -resume -w <abolute/path>/satMut_assoc/work association_saturationMutagenesis.nf  --fastq-insert <abolute/path>/satMut_assoc/data/SRR8646911_1.fastq.gz --fastq-insertPE <abolute/path>/satMut_assoc/data/SRR8646911_2.fastq.gz --fastq-bc <abolute/path>/satMut_assoc/data/SRR8646911_3.fastq.gz  --design <abolute/path>/satMut_assoc/data/TERT.fa --name TERT --outdir <abolute/path>/satMut_assoc/output --split 200000 --bc-length 20
 
 .. note:: Please check your :code:`conf/cluster.config` file if it is correctly configured (e.g. with your SGE cluster commands).
 

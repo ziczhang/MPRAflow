@@ -1,3 +1,4 @@
+# Modified in the ziczhang/MPRAflow maintenance fork.
 
 
 import itertools
@@ -47,126 +48,55 @@ with open(n_bam_f, 'r') as file:
 print('counts')
 print(n_bam)
 print(n_fastq)
-#map coords to BCs and filter based on given read/map quality and an exact cigar string if provided
-def get_coords_to_barcodes(fastq_in, n_fastq,bamfile,n_bam,mapq=30,baseq=30,cigar=''):
-    coords_to_barcodes_fn = f'{prefix}_coords_to_barcodes.pickle'
-
-    if not os.path.exists(coords_to_barcodes_fn):
-        #fastq = pysam.FastxFile(f'{project_dir}/R-PL-ass_S2_R2_001.fastq.gz')
-        #fastq = pysam.FastxFile(f'{project_dir}/Gracie-assoc_S4_R2_001.fastq')
-        fastq = pysam.FastxFile(fastq_in)
-        #n_fastq_records = 1205322 # (wc -l) / 4
-        print(n_fastq)
-        n_fastq_records = float(n_fastq)/4 # (wc -l) / 4
-        
-        #bam = pysam.AlignmentFile(f'{project_dir}/library.bam', 'rb')
-        #bam = pysam.AlignmentFile(f'{project_dir}/mem_Gracie-assoc_S4_merged.bam', 'rb')
-        #n_bam_records = 712525
-
-        bam = pysam.AlignmentFile(bamfile, 'rb')
-        n_bam_records = float(n_bam)
-        #print((bam))   
- 
-        query_to_coords = {}
-        bad_pairs = 0
-        poor_quality = 0
-        print('start')
-        #get names of the aligned reads that havae a high enough quality and match sequence
-        for i, read in tqdm(enumerate(bam), 'paired-end reads', total = n_bam_records):
-            #print(read.cigarstring)
-            #print(read)
-            #print(read.reference_name)
-            #print(isinstance(read.reference_name, str))
-            
-            #if not read.is_read1:
-            #    continue
-            
-            #if not read.is_proper_pair:
-            #    bad_pairs += 1
-            #    continue
-            
-            if read.mapping_quality < int(mapq):
-                poor_quality += 1
+# Step 1: Match primary alignments to barcodes that pass the quality filters.
+def get_coords_to_barcodes(fastq_in, n_fastq, bamfile, n_bam, mapq=30, baseq=30, cigar=''):
+    query_to_coords = {}
+    with pysam.AlignmentFile(bamfile, 'rb') as bam:
+        references = bam.references
+        for read in tqdm(bam, 'aligned reads', total=int(n_bam)):
+            if read.is_unmapped or read.is_secondary or read.is_supplementary:
                 continue
-            #only save exact matches and high read quality 		
-            #if read.cigarstring == '146M':
-            #if read.cigarstring == '179M' or read.cigarstring == '178M':
-            
-            ## filter reads with too low of map quality and exact cigar match if provided
-            else:
-                if cigar == "":
-                    if isinstance(read.reference_name, str):
-                        query_to_coords[read.query_name] = read.reference_name
-                else:
-                    if read.cigarstring==cigar:
-                        if isinstance(read.reference_name, str):
-                            query_to_coords[read.query_name] = read.reference_name           
+            if read.mapping_quality < int(mapq) or (cigar and read.cigarstring != cigar):
+                continue
+            # Conflicting primary alignments with the same identifier have no unique CRE.
+            previous = query_to_coords.setdefault(read.query_name, read.reference_id)
+            if previous != read.reference_id:
+                query_to_coords[read.query_name] = None
 
-        print(f'bad pairs: {bad_pairs} poor quality: {poor_quality}')
-        #print(query_to_coords)
-        #print(read.reference_name)
-        #print(fastq)
-        #print(bam)
-        print("start")
-        coords_to_barcodes = defaultdict(list)
-        ###get get barcodes for the aligned reads that passed QC
-        for i, barcode in tqdm(enumerate(fastq), 'barcodes', total = n_fastq_records):
-            #print(i)
-            #print(barcode.quality)
-            #print(barcode.name)
-            min_base_quality = min(map(ord, barcode.quality))
-            
-            #filter BCs with poor base quality
-            if barcode.name in query_to_coords and min_base_quality >= int(baseq):
-                coord = query_to_coords[barcode.name]
-                coords_to_barcodes[coord].append(barcode.sequence)
-                #print(coord)
-        #get unique set of BCs
-        #for k, v in coords_to_barcodes.items():   
-            #print('set')
-            #print(len(set(v)))
-            #print(len(v))
-        pickle.dump(coords_to_barcodes, open(coords_to_barcodes_fn, 'wb'))
-    return pickle.load(open(coords_to_barcodes_fn, 'rb'))
+    coords_to_barcodes = defaultdict(list)
+    with pysam.FastxFile(fastq_in) as fastq:
+        for barcode in tqdm(fastq, 'barcodes', total=int(n_fastq)//4):
+            name = barcode.name
+            if name.endswith(("/1", "/2", "/3")):
+                name = name.rsplit("/", 1)[0]
+            coord = query_to_coords.get(name)
+            if coord is None:
+                continue
+            if not barcode.quality or len(barcode.quality) != len(barcode.sequence):
+                raise ValueError(f"Missing or incomplete FASTQ quality for {barcode.name}")
+            if ord(min(barcode.quality)) - 33 >= int(baseq) and "N" not in barcode.sequence.upper():
+                coords_to_barcodes[references[coord]].append(barcode.sequence)
 
-def save_barcodes_per_candidate(d, fn):
-    (
-        pd.Series(d, name = 'n_barcodes')
-        .str.len()
-        .rename_axis('coord')
-        .reset_index()
-        .to_feather(fn)
-    )
+    del query_to_coords
+    with open(f'{prefix}_coords_to_barcodes.pickle', 'wb') as stream:
+        pickle.dump(coords_to_barcodes, stream)
+    return coords_to_barcodes
 
+# Step 2: Write per-CRE barcode statistics in Feather format.
+def save_barcodes_per_candidate(stats, fn):
+    pd.Series(stats, dtype="int64", name="n_barcodes").rename_axis("coord").reset_index().to_feather(fn)
 
-def save_non_repeated_barcodes_per_candidate(d, fn):
-    save_barcodes_per_candidate(
-        pd.Series(d, name = 'n_barcodes').apply(set),
-        fn
-    )
-
-
-
-
-
-#project_dir = '/ye/yelabstore3/gracieg/scMPRA/pilot_mixing/slimsdata.genomecenter.ucdavis.edu/Data/96qdysy9rg/Unaligned/Project_NAFI_FI48'
-
-coords_to_barcodes = get_coords_to_barcodes(fastq_in, n_fastq,bamfile,n_bam,mapq,baseq,cigar)
-
-
-save_barcodes_per_candidate(coords_to_barcodes, f'{prefix}_barcodes_per_candidate.feather')
-save_non_repeated_barcodes_per_candidate(coords_to_barcodes, f'{prefix}_barcodes_per_candidate-no_repeats.feather')
-
-
+coords_to_barcodes = get_coords_to_barcodes(fastq_in, n_fastq, bamfile, n_bam, mapq, baseq, cigar)
 counter = Counter(itertools.chain.from_iterable(coords_to_barcodes.values()))
-pickle.dump(counter, open(f'{prefix}_barcode_counts.pickle', 'wb'))
-
-jackpotted_barcodes = {barcode for barcode, count in counter.most_common(50)}
-filtered_coords_to_barcodes = {}
-for coord, barcodes in tqdm(coords_to_barcodes.items(), 'filtered barcodes'):
-    filtered_coords_to_barcodes[coord] = list(filter(lambda x: x not in jackpotted_barcodes, barcodes))
-
-save_barcodes_per_candidate(filtered_coords_to_barcodes, f'{prefix}_barcodes_per_candidate-no_jackpots.feather')
-save_non_repeated_barcodes_per_candidate(filtered_coords_to_barcodes, f'{prefix}_barcodes_per_candidate-no_repeats-no_jackpots.feather')
-
-
+with open(f'{prefix}_barcode_counts.pickle', 'wb') as stream:
+    pickle.dump(counter, stream)
+jackpots = {barcode for barcode, count in counter.most_common(50)}
+stats = {suffix: {} for suffix in ('', '-no_repeats', '-no_jackpots', '-no_repeats-no_jackpots')}
+for coord, barcodes in coords_to_barcodes.items():
+    support = Counter(barcodes)
+    stats[''][coord] = len(barcodes)
+    stats['-no_repeats'][coord] = len(support)
+    stats['-no_jackpots'][coord] = sum(n for b, n in support.items() if b not in jackpots)
+    stats['-no_repeats-no_jackpots'][coord] = sum(b not in jackpots for b in support)
+for suffix, per_coord in stats.items():
+    save_barcodes_per_candidate(per_coord, f'{prefix}_barcodes_per_candidate{suffix}.feather')
